@@ -2,4 +2,4 @@
 'grafana-bigquery-datasource': patch
 ---
 
-Chore: Update dependencies
+Chore: Update frontend dependencies
