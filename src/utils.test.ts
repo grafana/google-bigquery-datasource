@@ -98,8 +98,10 @@ describe('Utils', () => {
   });
 
   test('quoteLiteral and escapeLiteral work as expected', () => {
-    expect(quoteLiteral("O'Reilly")).toBe("'O''Reilly'");
-    expect(escapeLiteral("O'Reilly")).toBe("O''Reilly");
+    expect(quoteLiteral("O'Reilly")).toBe("'O\\'Reilly'");
+    expect(escapeLiteral("O'Reilly")).toBe("O\\'Reilly");
+    expect(quoteLiteral('a\\b')).toBe("'a\\\\b'");
+    expect(quoteLiteral("a\\'b")).toBe("'a\\\\\\'b'");
   });
 
   test('quoteFiledName quotes dotted identifiers', () => {
