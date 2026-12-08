@@ -313,6 +313,6 @@ func TestDataplexHTTPClientKeepsCredentialsOnTheOriginalRequest(t *testing.T) {
 	require.NoError(t, err)
 	resp, err := client.Do(req)
 	require.NoError(t, err)
-	defer resp.Body.Close()
+	t.Cleanup(func() { assert.NoError(t, resp.Body.Close()) })
 	assert.Equal(t, http.StatusTemporaryRedirect, resp.StatusCode)
 }
