@@ -300,12 +300,8 @@ func (s *BigQueryDatasource) allowlistedDatasets(ctx context.Context, project st
 		return nil, false
 	}
 
-	accessible, err := s.accessibleProjects(ctx, *dsSettings, settings)
-	if err != nil {
-		// Cannot tell whether the project is accessible; the scoped list is
-		// still the useful answer for a project with allowlist entries.
-		return datasets, true
-	}
+	// A partial project list still confirms access to the projects it contains.
+	accessible, _ := s.accessibleProjects(ctx, *dsSettings, settings)
 	if slices.Contains(accessible, project) {
 		return nil, false
 	}
@@ -480,9 +476,9 @@ func appendAllowlistProjects(projects []*Project, settings types.BigQuerySetting
 }
 
 // accessibleProjects returns the GCP projects the data source credentials can
-// enumerate via the resource manager API, cached per data source. With OAuth
-// passthrough the credentials cannot enumerate projects, so only the default
-// project is returned, mirroring Projects.
+// enumerate via the resource manager API. A failed page returns the verified
+// projects alongside the error. Only complete lists are cached. With OAuth
+// passthrough, only the default project is returned, mirroring Projects.
 func (s *BigQueryDatasource) accessibleProjects(ctx context.Context, config backend.DataSourceInstanceSettings, settings types.BigQuerySettings) ([]string, error) {
 	if settings.OAuthPassthroughEnabled {
 		return []string{settings.DefaultProject}, nil
@@ -506,14 +502,14 @@ func (s *BigQueryDatasource) accessibleProjects(ctx context.Context, config back
 		}
 	}
 
-	response, err := rmSvc.Projects.Search().Context(ctx).Do()
-	if err != nil {
-		return nil, err
-	}
-
-	projects := make([]string, 0, len(response.Projects))
-	for _, project := range response.Projects {
-		projects = append(projects, project.ProjectId)
+	var projects []string
+	if err := rmSvc.Projects.Search().Pages(ctx, func(page *cloudresourcemanager.SearchProjectsResponse) error {
+		for _, project := range page.Projects {
+			projects = append(projects, project.ProjectId)
+		}
+		return nil
+	}); err != nil {
+		return projects, err
 	}
 
 	s.accessibleProjectsCache.Store(config.UID, accessibleProjectsEntry{projects: projects, fetchedAt: time.Now()})
