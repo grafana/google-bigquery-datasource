@@ -1,6 +1,8 @@
 package bigquery
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 
 	sdkUtils "github.com/grafana/grafana-google-sdk-go/pkg/utils"
@@ -78,6 +80,25 @@ func (r *ResourceHandler) tableSchema(rw http.ResponseWriter, req *http.Request)
 	utils.SendResponse(res, nil, rw)
 }
 
+func (r *ResourceHandler) searchCatalog(rw http.ResponseWriter, req *http.Request) {
+	var args SearchCatalogArgs
+	if err := utils.UnmarshalBody(req.Body, &args); err != nil {
+		utils.SendResponse(nil, fmt.Errorf("invalid search catalog request: %w", err), rw)
+		return
+	}
+
+	res, err := r.ds.SearchCatalog(req.Context(), args, req.Header.Get(backend.OAuthIdentityTokenHeaderName))
+	switch {
+	case errors.Is(err, errInvalidCatalogSearch):
+		utils.SendResponse(nil, err, rw)
+	case err != nil:
+		response, status := catalogErrorResponse(req.Context(), err)
+		utils.WriteErrorResponse(rw, status, response)
+	default:
+		utils.SendResponse(res, nil, rw)
+	}
+}
+
 func (r *ResourceHandler) validateQuery(rw http.ResponseWriter, req *http.Request) {
 	result := ValidateQueryArgs{}
 	err := utils.UnmarshalBody(req.Body, &result)
@@ -117,6 +138,7 @@ func (r *ResourceHandler) Routes() map[string]func(http.ResponseWriter, *http.Re
 		"/defaultProjects":      r.defaultProjects,
 		"/datasets":             r.datasets,
 		"/dataset/table/schema": r.tableSchema,
+		"POST /search_catalog":  r.searchCatalog,
 		"/validateQuery":        r.validateQuery,
 		"/projects":             r.projects,
 	}

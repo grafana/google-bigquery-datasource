@@ -94,6 +94,8 @@ func (a *API) GetTableSchema(ctx context.Context, dataset, table string) (*types
 	if err := json.Unmarshal(response, result); err != nil {
 		return nil, errors.WithMessage(err, fmt.Sprintf("Failed to parse %s table metadata", table))
 	}
+	result.Type = tableMeta.Type
+	result.Description = tableMeta.Description
 
 	return result, nil
 }
