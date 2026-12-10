@@ -1,12 +1,14 @@
 package bigquery
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 
 	"github.com/grafana/google-bigquery-datasource/pkg/bigquery/types"
 	"github.com/grafana/grafana-google-sdk-go/pkg/tokenprovider"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/httpclient"
+	"golang.org/x/oauth2"
 )
 
 const (
@@ -18,6 +20,75 @@ const (
 type routeInfo struct {
 	method string
 	scopes []string
+}
+
+type accessTokenError struct {
+	err error
+}
+
+func (e *accessTokenError) Error() string { return e.err.Error() }
+
+func (e *accessTokenError) Unwrap() error { return e.err }
+
+type accessTokenProvider struct {
+	tokenprovider.TokenProvider
+	acquiring chan struct{}
+}
+
+func newAccessTokenProvider(provider tokenprovider.TokenProvider) *accessTokenProvider {
+	return &accessTokenProvider{TokenProvider: provider, acquiring: make(chan struct{}, 1)}
+}
+
+func (p *accessTokenProvider) GetAccessToken(ctx context.Context) (string, error) {
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case p.acquiring <- struct{}{}:
+	}
+
+	// Some SDK token sources do not honor cancellation. Let the caller stop
+	// waiting while keeping at most one acquisition in progress per client.
+	type tokenResult struct {
+		token string
+		err   error
+	}
+	result := make(chan tokenResult, 1)
+	go func() {
+		defer func() { <-p.acquiring }()
+		if err := ctx.Err(); err != nil {
+			result <- tokenResult{err: err}
+			return
+		}
+		token, err := p.TokenProvider.GetAccessToken(withTokenRequestContext(ctx))
+		result <- tokenResult{token: token, err: err}
+	}()
+
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case acquired := <-result:
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		if acquired.err != nil {
+			return "", &accessTokenError{err: acquired.err}
+		}
+		return acquired.token, nil
+	}
+}
+
+// The JWT token source uses PostForm, which creates its own request context.
+// Bind OAuth token requests to the caller's context at the transport instead.
+func withTokenRequestContext(ctx context.Context) context.Context {
+	client := *oauth2.NewClient(ctx, nil)
+	transport := client.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	client.Transport = httpclient.RoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		return transport.RoundTrip(req.WithContext(ctx))
+	})
+	return context.WithValue(ctx, oauth2.HTTPClient, &client)
 }
 
 var routes = map[string]routeInfo{
@@ -88,7 +159,7 @@ func getMiddleware(settings types.BigQuerySettings, routePath string) (httpclien
 		}
 	}
 
-	return tokenprovider.AuthMiddleware(provider), nil
+	return tokenprovider.AuthMiddleware(newAccessTokenProvider(provider)), nil
 }
 
 func newHTTPClient(settings types.BigQuerySettings, opts httpclient.Options, route string) (*http.Client, error) {

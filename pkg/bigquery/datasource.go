@@ -12,7 +12,6 @@ import (
 	"time"
 
 	bq "cloud.google.com/go/bigquery"
-	"github.com/grafana/grafana-google-sdk-go/pkg/utils"
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/instancemgmt"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/log"
@@ -121,7 +120,7 @@ func (s *BigQueryDatasource) Connect(ctx context.Context, config backend.DataSou
 	connectionSettings := getConnectionSettings(settings, args, isQueryArgsSet)
 
 	if settings.AuthenticationType == "gce" && connectionSettings.Project == "" {
-		defaultProject, err := utils.GCEDefaultProject(context.Background(), BigQueryScope)
+		defaultProject, err := gceDefaultProject(ctx)
 		if err != nil {
 			return nil, wrapCategorizedConnectionError(loggerWithContext, errors.WithMessage(err, "Failed to retrieve default GCE project"))
 		}
