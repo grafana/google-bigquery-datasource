@@ -20,6 +20,7 @@ import (
 	"github.com/grafana/sqlds/v5"
 	"github.com/pkg/errors"
 	"google.golang.org/api/cloudresourcemanager/v3"
+	"google.golang.org/api/dataplex/v1"
 	"google.golang.org/api/option"
 
 	"github.com/grafana/google-bigquery-datasource/pkg/bigquery/api"
@@ -48,6 +49,7 @@ type BigqueryDatasourceIface interface {
 	sqlds.Driver
 	Datasets(ctx context.Context, args DatasetsArgs) ([]string, error)
 	TableSchema(ctx context.Context, args TableSchemaArgs) (*types.TableMetadataResponse, error)
+	SearchCatalog(ctx context.Context, args SearchCatalogArgs, authorization string) (*SearchCatalogResponse, error)
 	ValidateQuery(ctx context.Context, args ValidateQueryArgs) (*api.ValidateQueryResponse, error)
 	Projects(ctx context.Context, options ProjectsArgs) ([]*Project, error)
 }
@@ -66,6 +68,8 @@ type BigQueryDatasource struct {
 	bqFactory                 bqServiceFactory
 	resourceManagerServicesMu sync.RWMutex
 	resourceManagerServices   map[string]*cloudresourcemanager.Service
+	catalogServiceMu          sync.Mutex
+	catalogService            *dataplex.Service
 	logger                    log.Logger
 }
 
