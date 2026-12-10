@@ -4,7 +4,7 @@ import { css } from '@emotion/css';
 import { QueryWithAssistantButton } from '@grafana/assistant';
 import { CoreApp, GrafanaTheme2, SelectableValue } from '@grafana/data';
 import { EditorField, EditorHeader, EditorMode, EditorRow, FlexItem, InlineSelect, Space } from '@grafana/plugin-ui';
-import { Button, InlineSwitch, RadioButtonGroup, Tooltip, useStyles2 } from '@grafana/ui';
+import { Button, ConfirmModal, InlineSwitch, RadioButtonGroup, Tooltip, useStyles2 } from '@grafana/ui';
 import { BigQueryAPI } from 'api';
 import { useCopyToClipboard } from 'utils/hooks';
 import { toRawSql } from 'utils/sql.utils';
@@ -13,7 +13,6 @@ import { PROCESSING_LOCATIONS, QUERY_FORMAT_OPTIONS } from '../constants';
 import { BigQueryDatasource } from '../datasource';
 import { BigQueryQueryNG, QueryFormat, QueryRowFilter, QueryWithDefaults } from '../types';
 
-import { ConfirmModal } from './ConfirmModal';
 import { DatasetSelector } from './DatasetSelector';
 import { ProjectSelector } from './ProjectSelector';
 import { TableSelector } from './TableSelector';
@@ -256,7 +255,19 @@ export function QueryHeader({
 
         <ConfirmModal
           isOpen={showConfirm}
-          onCopy={() => {
+          title="Warning"
+          body={
+            <>
+              <p>
+                Builder mode does not display changes made in code. The query builder will display the last changes you
+                made in builder mode.
+              </p>
+              <p>Do you want to copy your code to the clipboard?</p>
+            </>
+          }
+          confirmText="Discard code and switch"
+          alternativeText="Copy code and switch"
+          onAlternative={() => {
             setShowConfirm(false);
             copyToClipboard(query.rawSql);
             onChange({
@@ -265,7 +276,7 @@ export function QueryHeader({
               editorMode: EditorMode.Builder,
             });
           }}
-          onDiscard={() => {
+          onConfirm={() => {
             setShowConfirm(false);
             onChange({
               ...query,
@@ -273,7 +284,7 @@ export function QueryHeader({
               editorMode: EditorMode.Builder,
             });
           }}
-          onCancel={() => setShowConfirm(false)}
+          onDismiss={() => setShowConfirm(false)}
         />
       </EditorHeader>
 
