@@ -222,34 +222,50 @@ Credentials from Forward OAuth Identity are tied to the signed-in user's active 
 
 ## Search BigQuery metadata with Knowledge Catalog
 
-The `search_catalog` data source resource uses semantic search to find BigQuery datasets, tables, and views. It uses the data source's default project to make the search request. With GCE authentication and no configured default project, it uses the project from the VM credentials.
+The `search_catalog` data source resource uses Knowledge Catalog semantic search to find BigQuery datasets, tables, and views by meaning, not only by name. It follows the catalog search contract that SQL data sources share, so a client such as Grafana Assistant can call it the same way for every data source that supports it. The data source makes the search request in its default project. With GCE authentication and no configured default project, it uses the project from the VM credentials.
+
+### Grant access to Knowledge Catalog
+
+Search needs the Dataplex API and an identity that can search the catalog. Complete these steps for the authentication type the data source uses.
 
 - Enable the Dataplex API (`dataplex.googleapis.com`) in the search project. Grant the data source identity `dataplex.projects.search` on that project, for example through Dataplex Catalog Viewer (`roles/dataplex.catalogViewer`). Grant BigQuery metadata access on the datasets, tables, and views that identity should discover. [Knowledge Catalog setup and IAM](https://docs.cloud.google.com/knowledge-catalog/docs/search-assets#before-you-begin)
-- For **Forward OAuth Identity**, add `https://www.googleapis.com/auth/dataplex.readonly` to the Grafana Google OAuth scopes alongside the BigQuery scope, then sign in again to obtain a token with the new scope. With **Workload Identity Federation**, the exchanged Google token must carry a scope accepted by Dataplex. Leave Basic Auth and custom `Authorization` headers unset when using either mode. [Dataplex search authorization scopes](https://docs.cloud.google.com/knowledge-catalog/docs/reference/rest/v1/projects.locations/searchEntries#authorization-scopes)
+- For **Forward OAuth Identity**, add `https://www.googleapis.com/auth/dataplex.readonly` to the Grafana Google OAuth scopes alongside the BigQuery scope, then sign in again to obtain a token with the new scope. With **Workload Identity Federation**, the exchanged Google token must carry a scope accepted by Dataplex. [Dataplex search authorization scopes](https://docs.cloud.google.com/knowledge-catalog/docs/reference/rest/v1/projects.locations/searchEntries#authorization-scopes)
 - For **GCE Default Service Account**, ensure the VM's access scopes permit Dataplex. The `cloud-platform` VM scope lets you control access through IAM. [Compute Engine access scopes](https://docs.cloud.google.com/compute/docs/access/service-accounts#accesscopesiam)
 
-Dataplex uses system certificate trust and Grafana's TLS version policy. In forwarded identity modes, Dataplex receives the caller’s Google bearer token. BigQuery metadata requests in those modes can also carry configured gateway headers and allowed cookies.
+Dataplex requests use system certificate trust and Grafana's TLS version policy. They don't carry the data source's custom headers, cookies, or Basic Auth credentials, which only go to BigQuery. In forwarded identity modes, Dataplex receives the caller's Google bearer token.
 
-Send a JSON request to `POST /api/datasources/uid/<uid>/resources/search_catalog`. The optional `limit` defaults to 5 and accepts values up to 20. Combine natural language with predicates such as `type=dataset`, `description:subscriptions` for asset descriptions, or `column:customer_id` for column names. [Knowledge Catalog search syntax](https://docs.cloud.google.com/knowledge-catalog/docs/search-syntax)
+### Send a search request
+
+Send a JSON request to `POST /api/datasources/uid/<uid>/resources/search_catalog`. The optional `limit` defaults to 5 and accepts values up to 20. The optional `kinds` limits results to `schema` for datasets, `table`, or `view`. The optional `scope` limits results to a project with `catalog` and to a dataset with `schema`. Combine natural language with Knowledge Catalog predicates such as `description:subscriptions` for asset descriptions or `column:customer_id` for column names. [Knowledge Catalog search syntax](https://docs.cloud.google.com/knowledge-catalog/docs/search-syntax)
 
 ```json
-{"query": "customer churn", "limit": 5}
+{"query": "customer churn", "kinds": ["table", "view"], "scope": {"catalog": "<PROJECT_ID>"}, "limit": 5}
 ```
 
-The response lists `results` in relevance order. Dataset hits have `kind` set to `dataset` and a `project.dataset` name. Table and view hits have `kind` set to `table` and a `project.dataset.table` name. Each hit includes its location and any available asset description.
+The response lists `results` in relevance order, with `source` set to `google-knowledge-catalog` and `ranking` set to `semantic`. A dataset result has `kind` set to `schema` and a `project.dataset` name. A table or view result has `kind` set to `table` or `view` and a `project.dataset.table` name. Each result has a `path` with the name's parts, any available asset `description`, and `attributes` with its `location`.
 
-The data source fetches BigQuery metadata for up to the first five table or view hits. This provides `tableType` and a schema with column names, types, descriptions, and nested fields. Table and view hits report `schemaStatus` as `available`, `unavailable`, or `not_fetched`. Parent dataset descriptions are included when available from a dataset hit or a metadata lookup for one of the first five table or view hits. Metadata enrichment, including waits for an access token, has a five-second budget and stops sooner when the request deadline is close. The response still includes the ranked catalog hits when that budget expires.
+The data source fetches BigQuery metadata for up to the first five table or view results. This adds `columns` with names, types, descriptions, and nested `fields`, and the `tableType` attribute. Each table or view result reports `columnsStatus` as `available`, `unavailable`, or `not_fetched`, and `parentDescription` holds its dataset's description when available. Metadata lookups, including waits for an access token, have a five-second budget and stop sooner when the request deadline is close. The response still includes the ranked results when that budget runs out.
 
-Knowledge Catalog applies Google IAM and by default searches the organization of the search project. When **Restrict to accessible datasets** is enabled, the data source narrows the search to eligible projects where possible and filters each hit to accessible projects and **Additional allowed datasets** before fetching schemas. For forwarded OAuth and Workload Identity Federation, the default project counts as the only accessible project. If project enumeration fails, search can continue with any projects already verified and the additional allowed datasets. The `incomplete` flag indicates a partial project list, unavailable locations, or a page limit reached before filling the requested results. [Knowledge Catalog search scope](https://docs.cloud.google.com/knowledge-catalog/docs/about-search#search-scope)
+### Understand what search covers
 
-Catalog authentication and access errors include a machine-readable `reason` in the JSON error body. Responses from Google APIs retain their HTTP status, and `service` identifies the API when known. Token acquisition errors use the HTTP error status exposed by the credential provider, or 500 if the provider supplies no status.
+Knowledge Catalog applies Google IAM, and without a project scope it searches the organization of the search project. When **Restrict to accessible datasets** is off, the search covers that organization, or the project named in `scope`.
+
+When **Restrict to accessible datasets** is on, the data source searches each accessible project and each project in **Additional allowed datasets** separately, so it finds allowed datasets in other organizations. It then keeps only the results that queries may use. For forwarded OAuth and Workload Identity Federation, the default project counts as the only accessible project. With more than 10 projects, it searches the organization of the search project and each project that only has allowed datasets. Results then alternate between projects, keeping each project's ranking.
+
+The response sets `incomplete` when it may be missing results, for example when project enumeration or a project's search fails, a location is unavailable, or the page limit runs out before the requested results are found. [Knowledge Catalog search scope](https://docs.cloud.google.com/knowledge-catalog/docs/about-search#search-scope)
+
+### Handle search errors
+
+A failed search returns a JSON body with an `error` message, a machine-readable `reason` when one applies, and the Google API in `service` when known. Errors from Google APIs keep their HTTP status. Token acquisition errors use the HTTP status from the credential provider, or 500 if the provider supplies none.
 
 | HTTP status | Reason | Meaning |
 | --- | --- | --- |
+| 400 | `invalid_request` | The request is missing a query or has an invalid limit or kind. |
 | 401 | `authentication_required` | Google requires valid credentials for the request. |
 | 403 | `insufficient_scope` | Google reports that the access token is missing a scope accepted by the API. |
-| 403 | `api_disabled` | Google reports that the API is disabled for the request's consumer project. |
+| 403 | `service_disabled` | Google reports that the API is disabled for the request's consumer project. |
 | 403 | `permission_denied` | Google returned a general access denial. |
+| 429 | `rate_limited` | Google rejected the request because of a quota or rate limit. |
 | Varies | `credential_acquisition_failed` | The data source could not obtain a Google Cloud access token. |
 
 ## Additional settings
