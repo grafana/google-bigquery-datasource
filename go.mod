@@ -10,7 +10,7 @@ require (
 	github.com/grafana/grafana-google-sdk-go v0.4.2
 	github.com/grafana/grafana-plugin-sdk-go v0.303.1
 	github.com/grafana/macropro v1.1.0
-	github.com/grafana/sqlds/v5 v5.7.1-0.20261210174825-ea9cc4b2ac52
+	github.com/grafana/sqlds/v5 v5.7.1-0.20261210212609-252ee5123796
 	github.com/pkg/errors v0.9.1
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/oauth2 v0.38.0
