@@ -2,6 +2,7 @@ package bigquery
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -255,7 +256,7 @@ func TestNewHTTPClientKeepsConfiguredCredentialsWhenForwardingOAuthIdentity(t *t
 							BasicAuth: &httpclient.BasicAuthOptions{User: "test-user", Password: "test-password"},
 						}
 					},
-					want: "Basic dGVzdC11c2VyOnRlc3QtcGFzc3dvcmQ=",
+					want: "Basic " + base64.StdEncoding.EncodeToString([]byte("test-user:test-password")),
 				},
 				{
 					name: "custom authorization header",
