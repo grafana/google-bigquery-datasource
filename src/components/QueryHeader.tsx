@@ -265,8 +265,8 @@ export function QueryHeader({
               <p>Do you want to copy your code to the clipboard?</p>
             </>
           }
-          confirmText="Discard code and switch"
-          alternativeText="Copy code and switch"
+          confirmText="Discard and switch"
+          alternativeText="Copy and switch"
           onAlternative={() => {
             setShowConfirm(false);
             copyToClipboard(query.rawSql);

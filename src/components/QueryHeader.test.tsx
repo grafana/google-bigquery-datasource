@@ -55,14 +55,14 @@ describe('QueryHeader', () => {
     const { onChange } = setup();
 
     expect(screen.getByRole('dialog', { name: 'Warning' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Discard code and switch' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Discard and switch' })).toHaveFocus();
     expect(onChange).not.toHaveBeenCalled();
   });
 
   it('copies the code and switches to builder mode', () => {
     const { onChange } = setup();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Copy code and switch' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy and switch' }));
 
     expect(copyToClipboard).toHaveBeenCalledWith('SELECT 1');
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ editorMode: EditorMode.Builder }));
@@ -72,7 +72,7 @@ describe('QueryHeader', () => {
   it('discards the code and switches to builder mode', async () => {
     const { onChange } = setup();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Discard code and switch' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard and switch' }));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(copyToClipboard).not.toHaveBeenCalled();
