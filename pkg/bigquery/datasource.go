@@ -49,7 +49,6 @@ type BigqueryDatasourceIface interface {
 	sqlds.Driver
 	Datasets(ctx context.Context, args DatasetsArgs) ([]string, error)
 	TableSchema(ctx context.Context, args TableSchemaArgs) (*types.TableMetadataResponse, error)
-	SearchCatalog(ctx context.Context, args SearchCatalogArgs, authorization string) (*SearchCatalogResponse, error)
 	ValidateQuery(ctx context.Context, args ValidateQueryArgs) (*api.ValidateQueryResponse, error)
 	Projects(ctx context.Context, options ProjectsArgs) ([]*Project, error)
 }

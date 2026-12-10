@@ -3,7 +3,6 @@ package utils
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -52,9 +51,6 @@ func isFieldOrderable(f *bq.FieldSchema) bool {
 }
 
 func UnmarshalBody(body io.ReadCloser, reqBody any) error {
-	if body == nil {
-		return io.EOF
-	}
 	b, err := io.ReadAll(body)
 	if err != nil {
 		return err
@@ -106,8 +102,6 @@ type ErrorResponse struct {
 	Message string              `json:"message,omitempty"`
 	Code    int                 `json:"code,omitempty"`
 	Source  backend.ErrorSource `json:"source,omitempty"`
-	Reason  string              `json:"reason,omitempty"`
-	Service string              `json:"service,omitempty"`
 }
 
 // HandleError processes an error, logs it appropriately, and returns a structured error response
@@ -119,7 +113,7 @@ func HandleError(ctx context.Context, err error, message string) (ErrorResponse,
 	logger := log.DefaultLogger.FromContext(ctx)
 
 	// Check if it's a Google API error
-	if googleApiError, ok := errors.AsType[*googleapi.Error](err); ok {
+	if googleApiError, ok := err.(*googleapi.Error); ok {
 		// Log Google API error with details
 		logger.Warn("Google API error",
 			"message", message,
@@ -153,13 +147,9 @@ func SendErrorResponse(ctx context.Context, err error, message string, rw http.R
 	}
 
 	errorResp, statusCode := HandleError(ctx, err, message)
-	WriteErrorResponse(rw, statusCode, errorResp)
-}
 
-// WriteErrorResponse writes a structured error response with its HTTP status.
-func WriteErrorResponse(rw http.ResponseWriter, statusCode int, errorResp ErrorResponse) {
-	rw.Header().Set("Content-Type", "application/json")
 	rw.WriteHeader(statusCode)
+	rw.Header().Set("Content-Type", "application/json")
 
 	responseBytes, marshalErr := json.Marshal(errorResp)
 	if marshalErr != nil {
