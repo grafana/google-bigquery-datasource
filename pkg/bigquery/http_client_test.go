@@ -2,6 +2,7 @@ package bigquery
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/grafana/google-bigquery-datasource/pkg/bigquery/types"
+	"github.com/grafana/grafana-plugin-sdk-go/backend"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/httpclient"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -281,4 +283,64 @@ func TestNewHTTPClientKeepsConfiguredCredentialsWhenForwardingOAuthIdentity(t *t
 			}
 		})
 	}
+}
+
+func TestDataplexHTTPClientUsesPublicTLSSettings(t *testing.T) {
+	gatewayTLS := &httpclient.TLSOptions{
+		CACertificate:      "private gateway CA",
+		ClientCertificate:  "private gateway certificate",
+		ClientKey:          "private gateway key",
+		InsecureSkipVerify: true,
+		ServerName:         "gateway.example.test",
+		MinVersion:         tls.VersionTLS13,
+		MaxVersion:         tls.VersionTLS13,
+	}
+	var tlsConfig *tls.Config
+	opts := httpclient.Options{
+		Header: make(http.Header),
+		TLS:    gatewayTLS,
+		ConfigureTLSConfig: func(_ httpclient.Options, config *tls.Config) {
+			tlsConfig = config
+		},
+	}
+	settings := types.BigQuerySettings{AuthenticationType: "forwardOAuthIdentity", OAuthPassthroughEnabled: true}
+	_, err := newHTTPClient(settings, opts, dataplexRoute)
+	require.NoError(t, err)
+	require.NotNil(t, tlsConfig)
+	assert.Nil(t, tlsConfig.RootCAs, "use the system certificate pool")
+	assert.Empty(t, tlsConfig.Certificates)
+	assert.Empty(t, tlsConfig.ServerName, "use the Dataplex endpoint's hostname")
+	assert.False(t, tlsConfig.InsecureSkipVerify)
+	assert.Equal(t, uint16(tls.VersionTLS13), tlsConfig.MinVersion)
+	assert.Equal(t, uint16(tls.VersionTLS13), tlsConfig.MaxVersion)
+
+	// Existing clients continue to honor the provisioned certificate settings.
+	for _, route := range []string{bigQueryRoute, resourceManagerRoute} {
+		_, err := newHTTPClient(settings, opts, route)
+		require.ErrorContains(t, err, "failed to parse TLS CA PEM certificate")
+	}
+}
+
+func TestDataplexHTTPClientKeepsCredentialsOnTheOriginalRequest(t *testing.T) {
+	settings := types.BigQuerySettings{AuthenticationType: "forwardOAuthIdentity", OAuthPassthroughEnabled: true}
+	client, err := newHTTPClient(settings, httpclient.Options{}, dataplexRoute)
+	require.NoError(t, err)
+	ctx := context.WithValue(t.Context(), dataplexAuthorizationKey{}, "Bearer test-token")
+	ctx = httpclient.WithContextualMiddleware(ctx, httpclient.MiddlewareFunc(func(_ httpclient.Options, _ http.RoundTripper) http.RoundTripper {
+		return httpclient.RoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			require.Equal(t, "dataplex.googleapis.com", req.URL.Hostname())
+			assert.Equal(t, "Bearer test-token", req.Header.Get(backend.OAuthIdentityTokenHeaderName))
+			return &http.Response{
+				StatusCode: http.StatusTemporaryRedirect,
+				Header:     http.Header{"Location": {"https://other.example.test/"}},
+				Body:       http.NoBody,
+			}, nil
+		})
+	}))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://dataplex.googleapis.com/", nil)
+	require.NoError(t, err)
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, resp.Body.Close()) })
+	assert.Equal(t, http.StatusTemporaryRedirect, resp.StatusCode)
 }

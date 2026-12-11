@@ -7,6 +7,7 @@ import (
 
 	"github.com/grafana/google-bigquery-datasource/pkg/bigquery/types"
 	"github.com/grafana/grafana-google-sdk-go/pkg/tokenprovider"
+	"github.com/grafana/grafana-plugin-sdk-go/backend"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/httpclient"
 	"golang.org/x/oauth2"
 )
@@ -14,13 +15,17 @@ import (
 const (
 	bigQueryRoute        = "bigQuery"
 	resourceManagerRoute = "cloudresourcemanager"
+	dataplexRoute        = "dataplex"
 	BigQueryScope        = "https://www.googleapis.com/auth/bigquery"
+	dataplexReadScope    = "https://www.googleapis.com/auth/dataplex.readonly"
 )
 
 type routeInfo struct {
 	method string
 	scopes []string
 }
+
+type dataplexAuthorizationKey struct{}
 
 type accessTokenError struct {
 	err error
@@ -107,6 +112,10 @@ var routes = map[string]routeInfo{
 		method: "GET",
 		scopes: []string{"https://www.googleapis.com/auth/cloudplatformprojects"},
 	},
+	dataplexRoute: {
+		method: http.MethodPost,
+		scopes: []string{dataplexReadScope},
+	},
 }
 
 func getMiddleware(settings types.BigQuerySettings, routePath string) (httpclient.Middleware, error) {
@@ -167,22 +176,54 @@ func newHTTPClient(settings types.BigQuerySettings, opts httpclient.Options, rou
 		return nil, fmt.Errorf("workloadIdentityFederation requires workloadIdentityPoolProvider to be configured")
 	}
 
+	if route == dataplexRoute {
+		// The configured headers can contain credentials for a private BigQuery endpoint.
+		opts.Header = make(http.Header)
+		opts.BasicAuth = nil
+		if opts.TLS != nil {
+			// Use public roots and hostname verification for Dataplex. Retain
+			// the TLS version policy set by Grafana.
+			opts.TLS = &httpclient.TLSOptions{MinVersion: opts.TLS.MinVersion, MaxVersion: opts.TLS.MaxVersion}
+		}
+	}
+
 	if settings.OAuthPassthroughEnabled {
-		opts.ForwardHTTPHeaders = true
+		// Dataplex uses only the caller's bearer token from the resource request.
+		opts.ForwardHTTPHeaders = route != dataplexRoute
 
 		// We need to set the Accept-Encoding header to identity to avoid the
 		// compression of the response. This is a workaround for the issue https://github.com/googleapis/google-api-go-client/issues/219
 		opts.Header.Set("Accept-Encoding", "identity")
-
-		return httpclient.New(opts)
+	} else {
+		middleware, err := getMiddleware(settings, route)
+		if err != nil {
+			return nil, err
+		}
+		opts.Middlewares = append(opts.Middlewares, middleware)
 	}
-	m, err := getMiddleware(settings, route)
-	if err != nil {
-		return nil, err
-	}
 
-	opts.Middlewares = append(opts.Middlewares, m)
-	return httpclient.New(opts)
+	client, err := httpclient.New(opts)
+	if err != nil || route != dataplexRoute {
+		return client, err
+	}
+	// The transport adds credentials to each request, so keep the client on
+	// the Dataplex endpoint instead of following redirects.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	if settings.OAuthPassthroughEnabled {
+		// The generated client logs request headers before reaching the transport.
+		// Attach the bearer to a copy so it stays out of those logs.
+		transport := client.Transport
+		client.Transport = httpclient.RoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+			if authorization, _ := req.Context().Value(dataplexAuthorizationKey{}).(string); authorization != "" {
+				req = req.Clone(req.Context())
+				req.Header.Set(backend.OAuthIdentityTokenHeaderName, authorization)
+			}
+			return transport.RoundTrip(req)
+		})
+	}
+	return client, nil
 }
 
 func validateDataSourceSettings(settings types.BigQuerySettings) error {
