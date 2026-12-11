@@ -2,7 +2,12 @@ package bigquery
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -10,6 +15,7 @@ import (
 	"time"
 
 	"github.com/grafana/google-bigquery-datasource/pkg/bigquery/types"
+	"github.com/grafana/grafana-google-sdk-go/pkg/tokenprovider"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/httpclient"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -64,6 +70,56 @@ func TestAccessTokenProviderBoundsWaitForAnInFlightAcquisition(t *testing.T) {
 	token, err := provider.GetAccessToken(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "test-token", token)
+}
+
+func TestAccessTokenProviderCancelsTheJWTTokenRequest(t *testing.T) {
+	arrived := make(chan struct{})
+	requestCanceled := make(chan struct{})
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The server notices a closed connection only after the body is read.
+		_, _ = io.Copy(io.Discard, r.Body)
+		close(arrived)
+		select {
+		case <-r.Context().Done():
+			close(requestCanceled)
+		case <-release:
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) })
+
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	privateKey := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	provider := newAccessTokenProvider(tokenprovider.NewJwtAccessTokenProvider(tokenprovider.Config{
+		RoutePath:      bigQueryRoute,
+		Scopes:         routes[bigQueryRoute].scopes,
+		JwtTokenConfig: &tokenprovider.JwtTokenConfig{Email: "test@example.com", URI: server.URL, PrivateKey: privateKey},
+	}))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	callerCtx, cancelCaller := context.WithCancel(ctx)
+	defer cancelCaller()
+	done := make(chan error, 1)
+	go func() {
+		_, err := provider.GetAccessToken(callerCtx)
+		done <- err
+	}()
+	select {
+	case <-arrived:
+	case <-ctx.Done():
+		t.Fatal("the token request did not reach the token server")
+	}
+
+	cancelCaller()
+	require.ErrorIs(t, <-done, context.Canceled)
+	select {
+	case <-requestCanceled:
+	case <-ctx.Done():
+		t.Fatal("the token request kept running after the caller canceled")
+	}
 }
 
 func TestGetMiddleware(t *testing.T) {
