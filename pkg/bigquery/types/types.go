@@ -104,4 +104,6 @@ type TableMetadataResponse struct {
 	TimePartitioning       TimePartitioning  `json:"timePartitioning,omitempty"`
 	RangePartitioning      RangePartitioning `json:"rangePartitioning,omitempty"`
 	RequirePartitionFilter bool              `json:"requirePartitionFilter,omitempty"`
+	Type                   bq.TableType      `json:"-"`
+	Description            string            `json:"-"`
 }
