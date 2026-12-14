@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +24,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/api/cloudresourcemanager/v3"
+	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
 	"google.golang.org/grpc/metadata"
 )
@@ -202,6 +206,47 @@ func Test_Projects_doesNotPanicWhenResourceManagerServiceMissing(t *testing.T) {
 			require.Contains(t, err.Error(), "datasource is missing authentication details")
 		})
 	})
+}
+
+func TestAccessibleProjectsPagination(t *testing.T) {
+	var secondPageCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Query().Get("pageToken") {
+		case "":
+			_, _ = fmt.Fprint(w, `{"projects":[{"projectId":"first-project"}],"nextPageToken":"second"}`)
+		case "second":
+			if secondPageCalls.Add(1) == 1 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = fmt.Fprint(w, `{"error":{"message":"Please retry"}}`)
+				return
+			}
+			_, _ = fmt.Fprint(w, `{"projects":[{"projectId":"catalog-project"}]}`)
+		default:
+			http.Error(w, "unexpected page token", http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	service, err := cloudresourcemanager.NewService(t.Context(), option.WithEndpoint(server.URL), option.WithHTTPClient(server.Client()))
+	require.NoError(t, err)
+	ds := newBigQueryDatasource()
+	config := backend.DataSourceInstanceSettings{UID: "catalog"}
+	ds.resourceManagerServices[config.UID] = service
+
+	projects, err := ds.accessibleProjects(t.Context(), config, types.BigQuerySettings{})
+	var googleErr *googleapi.Error
+	require.ErrorAs(t, err, &googleErr)
+	assert.Equal(t, http.StatusServiceUnavailable, googleErr.Code)
+	assert.Equal(t, []string{"first-project"}, projects)
+	_, cached := ds.accessibleProjectsCache.Load(config.UID)
+	assert.False(t, cached)
+
+	projects, err = ds.accessibleProjects(t.Context(), config, types.BigQuerySettings{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"first-project", "catalog-project"}, projects)
+	_, cached = ds.accessibleProjectsCache.Load(config.UID)
+	assert.True(t, cached)
 }
 
 func Test_checkHealthProjects(t *testing.T) {
