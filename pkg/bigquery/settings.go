@@ -1,6 +1,7 @@
 package bigquery
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"github.com/grafana/google-bigquery-datasource/pkg/bigquery/types"
 	"github.com/grafana/grafana-google-sdk-go/pkg/utils"
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
+	"golang.org/x/oauth2/google"
 )
 
 // Settings - data loaded from grafana settings database
@@ -37,6 +39,16 @@ func loadSettings(config *backend.DataSourceInstanceSettings) (types.BigQuerySet
 	settings.Updated = config.Updated
 
 	return settings, nil
+}
+
+func gceDefaultProject(ctx context.Context) (string, error) {
+	// ADC discovery provides the project ID. The API client acquires its token
+	// when it sends a request.
+	credentials, err := google.FindDefaultCredentials(ctx)
+	if err != nil {
+		return "", err
+	}
+	return credentials.ProjectID, nil
 }
 
 func getConnectionSettings(settings types.BigQuerySettings, queryArgs *ConnectionArgs, isQueryArgsSet bool) types.ConnectionSettings {
