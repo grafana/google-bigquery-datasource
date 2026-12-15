@@ -21,10 +21,10 @@ func TestQueryUsage(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		if strings.Contains(r.URL.Path, "/queries/") {
 			if strings.HasSuffix(r.URL.Path, "/A") {
-				fmt.Fprint(w, `{"jobComplete":true,"schema":{"fields":[{"name":"n","type":"INTEGER"}]},"totalRows":"0"}`)
+				_, _ = fmt.Fprint(w, `{"jobComplete":true,"schema":{"fields":[{"name":"n","type":"INTEGER"}]},"totalRows":"0"}`)
 				return
 			}
-			fmt.Fprint(w, `{"jobComplete":true,"schema":{"fields":[{"name":"n","type":"INTEGER"}]},"totalRows":"1","rows":[{"f":[{"v":"1"}]}]}`)
+			_, _ = fmt.Fprint(w, `{"jobComplete":true,"schema":{"fields":[{"name":"n","type":"INTEGER"}]},"totalRows":"1","rows":[{"f":[{"v":"1"}]}]}`)
 			return
 		}
 		id := "A"
@@ -36,7 +36,7 @@ func TestQueryUsage(t *testing.T) {
 		if id == "B" {
 			stats = `{"cacheHit":true}`
 		}
-		fmt.Fprintf(w, `{"jobReference":{"projectId":"raintank-dev","jobId":"%s","location":"US"},"configuration":{"query":{"query":"SELECT 1"}},"status":{"state":"DONE"},"statistics":{"query":%s}}`, id, stats)
+		_, _ = fmt.Fprintf(w, `{"jobReference":{"projectId":"raintank-dev","jobId":"%s","location":"US"},"configuration":{"query":{"query":"SELECT 1"}},"status":{"state":"DONE"},"statistics":{"query":%s}}`, id, stats)
 	}))
 	defer srv.Close()
 	s := newBigQueryDatasource()
