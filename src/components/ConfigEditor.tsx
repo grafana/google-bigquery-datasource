@@ -65,6 +65,7 @@ export const BigQueryConfigEditor: React.FC<BigQueryConfigEditorProps> = (props)
         onOptionsChange={onOptionsChange}
         authOptions={bigQueryAuthTypes}
         showServiceAccountImpersonationConfig={showServiceAccountImpersonation}
+        enableWIFApplicationMode
       />
 
       <Divider />

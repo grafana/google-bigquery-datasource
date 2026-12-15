@@ -187,9 +187,98 @@
       }
     },
     {
+      "id": "jsonData_wifIdentityMode",
+      "key": "wifIdentityMode",
+      "label": "Identity mode",
+      "description": "Which identity is federated to Google Cloud when authenticationType is 'workloadIdentityFederation'. 'user' (the default) federates the signed-in user's token and needs an active user session, so it does not work for alerting, scheduled reports or public dashboards. 'application' federates an application identity (an Entra ID service principal or Okta service app): the plugin fetches the application token itself with the OAuth2 client credentials grant, so it works without a user session. Setting authenticationType to 'workloadIdentityFederationApp' is equivalent to 'workloadIdentityFederation' with this field set to 'application'.",
+      "valueType": "string",
+      "target": "jsonData",
+      "dependsOn": "jsonData_authenticationType == 'workloadIdentityFederation'",
+      "defaultValue": "user",
+      "validations": [
+        {
+          "type": "allowedValues",
+          "values": [
+            "user",
+            "application"
+          ]
+        }
+      ],
+      "ui": {
+        "component": "select",
+        "options": [
+          {
+            "label": "User (forward the signed-in user's token)",
+            "value": "user"
+          },
+          {
+            "label": "Application (client credentials)",
+            "value": "application"
+          }
+        ]
+      }
+    },
+    {
+      "id": "jsonData_wifIdpTokenUrl",
+      "key": "wifIdpTokenUrl",
+      "label": "Identity provider token URL",
+      "description": "OAuth2 token endpoint of the identity provider that issues the application token (client credentials grant). Must use https. Entra ID: https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token. Okta: https://<org>.okta.com/oauth2/<authorization-server-id>/v1/token.",
+      "valueType": "string",
+      "target": "jsonData",
+      "dependsOn": "jsonData_authenticationType == 'workloadIdentityFederation' && jsonData_wifIdentityMode == 'application'",
+      "requiredWhen": "jsonData_authenticationType == 'workloadIdentityFederation' && jsonData_wifIdentityMode == 'application'",
+      "ui": {
+        "component": "input",
+        "placeholder": "https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token"
+      }
+    },
+    {
+      "id": "jsonData_wifIdpClientId",
+      "key": "wifIdpClientId",
+      "label": "Identity provider client ID",
+      "description": "Client ID of the application (Entra ID service principal or Okta service app) whose identity is federated to Google Cloud.",
+      "valueType": "string",
+      "target": "jsonData",
+      "dependsOn": "jsonData_authenticationType == 'workloadIdentityFederation' && jsonData_wifIdentityMode == 'application'",
+      "requiredWhen": "jsonData_authenticationType == 'workloadIdentityFederation' && jsonData_wifIdentityMode == 'application'",
+      "ui": {
+        "component": "input"
+      }
+    },
+    {
+      "id": "jsonData_wifIdpScopes",
+      "key": "wifIdpScopes",
+      "label": "Identity provider scopes",
+      "description": "Scopes requested from the identity provider (required; both Entra ID and Okta reject client credentials requests without one). Entra ID: api://<app-id>/.default. Okta: a scope defined on the custom authorization server.",
+      "valueType": "array",
+      "target": "jsonData",
+      "dependsOn": "jsonData_authenticationType == 'workloadIdentityFederation' && jsonData_wifIdentityMode == 'application'",
+      "requiredWhen": "jsonData_authenticationType == 'workloadIdentityFederation' && jsonData_wifIdentityMode == 'application'",
+      "item": {
+        "valueType": "string"
+      },
+      "ui": {
+        "component": "input",
+        "placeholder": "api://<app-id>/.default"
+      }
+    },
+    {
+      "id": "secureJsonData_wifIdpClientSecret",
+      "key": "wifIdpClientSecret",
+      "label": "Identity provider client secret",
+      "description": "Client secret of the application. Stored in secureJsonData.",
+      "valueType": "string",
+      "target": "secureJsonData",
+      "dependsOn": "jsonData_authenticationType == 'workloadIdentityFederation' && jsonData_wifIdentityMode == 'application'",
+      "requiredWhen": "jsonData_authenticationType == 'workloadIdentityFederation' && jsonData_wifIdentityMode == 'application'",
+      "ui": {
+        "component": "input"
+      }
+    },
+    {
       "id": "jsonData_oauthPassThru",
       "key": "oauthPassThru",
-      "description": "Automatically set to true when authenticationType is 'forwardOAuthIdentity' or 'workloadIdentityFederation'; otherwise false. Written as a side-effect of the auth-type radio, not by a direct UI toggle. Provisioned configurations (YAML/Terraform) bypass the editor and must set this explicitly: if left false for these two auth types, client creation fails with \"auth type ... does not use a token provider middleware\" (see pkg/bigquery/http_client.go).",
+      "description": "Automatically set to true when authenticationType is 'forwardOAuthIdentity', or 'workloadIdentityFederation' in the default 'user' identity mode; otherwise false. It is ignored in the 'application' identity mode, which does not forward the caller's token. Written as a side-effect of the auth-type radio, not by a direct UI toggle. Provisioned configurations (YAML/Terraform) bypass the editor and must set this explicitly: if left false for these two auth types, client creation fails with \"auth type ... does not use a token provider middleware\" (see pkg/bigquery/http_client.go).",
       "valueType": "boolean",
       "target": "jsonData",
       "defaultValue": false,
@@ -523,7 +612,12 @@
         "jsonData_usingImpersonation",
         "jsonData_serviceAccountToImpersonate",
         "jsonData_workloadIdentityPoolProvider",
-        "jsonData_wifServiceAccountEmail"
+        "jsonData_wifServiceAccountEmail",
+        "jsonData_wifIdentityMode",
+        "jsonData_wifIdpTokenUrl",
+        "jsonData_wifIdpClientId",
+        "jsonData_wifIdpScopes",
+        "secureJsonData_wifIdpClientSecret"
       ]
     },
     {
@@ -575,7 +669,7 @@
         "jsonData_workloadIdentityPoolProvider",
         "jsonData_wifServiceAccountEmail"
       ],
-      "description": "Workload Identity Federation credentials — workloadIdentityPoolProvider is required for WIF auth; wifServiceAccountEmail is optional impersonation"
+      "description": "Workload Identity Federation credentials — workloadIdentityPoolProvider is required for WIF auth; wifServiceAccountEmail is optional impersonation. With wifIdentityMode 'application', the wifIdp* fields and the wifIdpClientSecret secret are also required."
     }
   ],
   "instructions": [
@@ -601,7 +695,7 @@
       ]
     },
     {
-      "msg": "To configure Workload Identity Federation authentication, set jsonData.authenticationType to 'workloadIdentityFederation' and provide jsonData.workloadIdentityPoolProvider (mandatory; missing it makes the backend fail). Optionally set jsonData.wifServiceAccountEmail to have the federated identity impersonate a specific service account. To configure Forward OAuth Identity, set jsonData.authenticationType to 'forwardOAuthIdentity' — no additional fields are required; the backend forwards the caller's OAuth token (jsonData.oauthPassThru is set to true as a side-effect and enables forwarding of HTTP headers).",
+      "msg": "To configure Workload Identity Federation authentication, set jsonData.authenticationType to 'workloadIdentityFederation' and provide jsonData.workloadIdentityPoolProvider (mandatory; missing it makes the backend fail). Optionally set jsonData.wifServiceAccountEmail to have the federated identity impersonate a specific service account. By default the signed-in user's token is federated, which needs a user session; for alerting, scheduled reports and public dashboards set jsonData.wifIdentityMode to 'application' and provide jsonData.wifIdpTokenUrl, jsonData.wifIdpClientId, jsonData.wifIdpScopes and secureJsonData.wifIdpClientSecret, so the plugin fetches an application token with the OAuth2 client credentials grant. To configure Forward OAuth Identity, set jsonData.authenticationType to 'forwardOAuthIdentity' — no additional fields are required; the backend forwards the caller's OAuth token (jsonData.oauthPassThru is set to true as a side-effect and enables forwarding of HTTP headers).",
       "tags": [
         "llm",
         "auth"

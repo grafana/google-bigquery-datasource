@@ -39,8 +39,18 @@ type BigQuerySettings struct {
 	WorkloadIdentityPoolProvider string `json:"workloadIdentityPoolProvider"`
 	WifServiceAccountEmail       string `json:"wifServiceAccountEmail"`
 
+	// Workload Identity Federation with an application identity (wifIdentityMode
+	// "application", or authenticationType "workloadIdentityFederationApp"): the
+	// plugin gets the identity provider token with the OAuth2 client credentials
+	// grant. The client secret is stored in secureJsonData.wifIdpClientSecret.
+	WifIdentityMode string   `json:"wifIdentityMode"`
+	WifIdpTokenURL  string   `json:"wifIdpTokenUrl"`
+	WifIdpClientID  string   `json:"wifIdpClientId"`
+	WifIdpScopes    []string `json:"wifIdpScopes"`
+
 	// Saved in secure JSON
-	PrivateKey string `json:"-"`
+	PrivateKey         string `json:"-"`
+	WifIdpClientSecret string `json:"-"`
 }
 
 type ConnectionSettings struct {
