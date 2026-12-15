@@ -290,6 +290,7 @@ func (c *Conn) queryContext(ctx context.Context, query string) (driver.Rows, err
 	if err := status.Err(); err != nil {
 		return nil, err
 	}
+	recordUsage(ctx, status.Statistics)
 	rowsIterator, err := job.Read(ctx)
 	if err != nil {
 		return nil, backend.DownstreamError(err)
