@@ -93,7 +93,10 @@ func NewDatasource(ctx context.Context, settings backend.DataSourceInstanceSetti
 	ds.CustomRoutes = newResourceHandler(s).Routes()
 	ds.PostCheckHealth = s.checkHealthProjects
 
-	return ds.NewDatasource(ctx, settings)
+	if _, err := ds.NewDatasource(ctx, settings); err != nil {
+		return nil, err
+	}
+	return &usageDatasource{ds}, nil
 }
 
 func newBigQueryDatasource() *BigQueryDatasource {
