@@ -60,6 +60,10 @@ type DatasetAllowlist struct {
 	skippedBareEntries []string
 }
 
+// NewDatasetAllowlist builds an allowlist from whole accessible projects and
+// additionally allowed datasets. Dataset entries are either "project.dataset"
+// or a bare "dataset", which is qualified with defaultProject. Bare entries
+// are skipped when defaultProject is empty.
 func NewDatasetAllowlist(accessibleProjects, additionalDatasets []string, defaultProject string) DatasetAllowlist {
 	allowlist := DatasetAllowlist{
 		projects: make(map[string]bool, len(accessibleProjects)),
@@ -81,6 +85,8 @@ func NewDatasetAllowlist(accessibleProjects, additionalDatasets []string, defaul
 	return allowlist
 }
 
+// Allows reports whether the dataset is in an accessible project or is one of
+// the additionally allowed datasets.
 func (a DatasetAllowlist) Allows(project, dataset string) bool {
 	return a.projects[project] || a.datasets[project+"."+dataset]
 }
