@@ -28,7 +28,7 @@ func (ds *usageDatasource) QueryData(ctx context.Context, req *backend.QueryData
 	resp, err := ds.SQLDatasource.QueryData(context.WithValue(ctx, requestUsageKey{}, &usage), req)
 	if resp != nil {
 		for ref, r := range resp.Responses {
-			if u, ok := usage.Load(ref); ok && len(r.Frames) > 0 {
+			if u, ok := usage.Load(ref); ok && len(r.Frames) > 0 && r.Frames[0] != nil {
 				addUsage(r.Frames[0], u.(driver.Usage))
 			}
 		}

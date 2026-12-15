@@ -1,8 +1,9 @@
 package driver
 
 import (
-	bq "cloud.google.com/go/bigquery"
 	"context"
+
+	bq "cloud.google.com/go/bigquery"
 )
 
 type usageKey struct{}
