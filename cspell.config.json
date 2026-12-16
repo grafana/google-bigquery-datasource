@@ -85,6 +85,7 @@
     "subresource",
     "substr",
     "tempvar",
+    "testdata",
     "testid",
     "timegroup",
     "Timeseries",
