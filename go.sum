@@ -142,8 +142,8 @@ github.com/grafana/dsconfig/dsconfig v0.0.13 h1:l3tdUbbmaNj9pCW2bEKQKPCa3eWsZ/fm
 github.com/grafana/dsconfig/dsconfig v0.0.13/go.mod h1:SawBC31Ajayyq9vuvIhsNfhy8a8s6rmIUdx+ScQDYs4=
 github.com/grafana/dsconfig/schema v0.0.13 h1:XSmm5nP9NkMx0J/W87myvzfOaK1VaEPExQYlEL49AGw=
 github.com/grafana/dsconfig/schema v0.0.13/go.mod h1:N/x7ChhNHeopMP3gsLYRt3bgTRzbnOGX2ATlLGFqPTk=
-github.com/grafana/grafana-google-sdk-go v0.4.4-0.20261216002922-c618374e1a7b h1:omY66tPS5hRr7qLilNSj4oYqKpsb3zzlips+5apmq3s=
-github.com/grafana/grafana-google-sdk-go v0.4.4-0.20261216002922-c618374e1a7b/go.mod h1:81dGaJMkWHu4LBEDBWF4SFuMiZ4AJOL2L8mdR6umO2Q=
+github.com/grafana/grafana-google-sdk-go v0.5.0 h1:uyrQ65LMYpV4sX+lh5ga6qWJEh82HK0/f4HWtInIQR0=
+github.com/grafana/grafana-google-sdk-go v0.5.0/go.mod h1:81dGaJMkWHu4LBEDBWF4SFuMiZ4AJOL2L8mdR6umO2Q=
 github.com/grafana/grafana-plugin-sdk-go v0.299.0 h1:bnzZ5M4m0Mfg4Cji0L3gzKN21Mjh0YAXCOFZZO8D4eY=
 github.com/grafana/grafana-plugin-sdk-go v0.299.0/go.mod h1:mITeU2ZM+dZgBBwERdV9QGaTlxEFA4tMY3VsZCby7Hg=
 github.com/grafana/macropro v1.1.0 h1:jFPTGHQKaLNGGyZhgxvWYDMfLiB24VnsQfWSJH9bqGc=
