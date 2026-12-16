@@ -92,16 +92,12 @@ func TestNewHTTPClientWIFApplicationMode(t *testing.T) {
 		}))
 		defer idp.Close()
 
-		// A data source middleware, such as a custom header, meant for the Google APIs.
-		customHeader := httpclient.NamedMiddlewareFunc("custom-header", func(_ httpclient.Options, next http.RoundTripper) http.RoundTripper {
-			return httpclient.RoundTripperFunc(func(req *http.Request) (*http.Response, error) {
-				req.Header.Set("X-Custom-Header", "for-google-apis")
-				return next.RoundTrip(req)
-			})
-		})
+		// Options as HTTPClientOptions returns them: Middlewares is nil, and the
+		// data source's custom headers and basic auth credentials are in Header and
+		// BasicAuth, for the default middlewares to add to Google API requests.
 		opts := httpclient.Options{
-			Header:      make(http.Header),
-			Middlewares: []httpclient.Middleware{customHeader},
+			Header:    http.Header{"X-Custom-Header": []string{"for-google-apis"}},
+			BasicAuth: &httpclient.BasicAuthOptions{User: "ds-user", Password: "ds-password"},
 			// Trust the test server's certificate. The token client keeps the data
 			// source's TLS settings, which is what this hook stands in for.
 			ConfigureTLSConfig: func(_ httpclient.Options, c *tls.Config) { c.InsecureSkipVerify = true }, //nolint:gosec
@@ -115,7 +111,17 @@ func TestNewHTTPClientWIFApplicationMode(t *testing.T) {
 		var tokenErr *tokenprovider.TokenRetrievalError
 		require.True(t, errors.As(err, &tokenErr), "the identity provider should have been called: %v", err)
 		assert.Contains(t, err.Error(), "identity provider")
-		got := <-idpHeaders
-		assert.Empty(t, got.Get("X-Custom-Header"), "data source headers must not be sent to the identity provider")
+		// oauth2 tries the client ID and secret in an Authorization header first,
+		// then in the body, so the identity provider is called more than once.
+		close(idpHeaders)
+		calls := 0
+		for got := range idpHeaders {
+			calls++
+			assert.Empty(t, got.Get("X-Custom-Header"), "data source headers must not be sent to the identity provider")
+			if user, _, ok := (&http.Request{Header: got}).BasicAuth(); ok {
+				assert.NotEqual(t, "ds-user", user, "only the identity provider client ID may be sent as basic auth")
+			}
+		}
+		assert.Positive(t, calls)
 	})
 }
