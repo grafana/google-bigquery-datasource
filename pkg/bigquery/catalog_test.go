@@ -27,6 +27,7 @@ import (
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/httpclient"
 	"github.com/grafana/sqlds/v5"
+	"github.com/grafana/sqlds/v5/catalog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
@@ -116,7 +117,7 @@ func TestSearchCatalogMapsHitsToTheSharedContract(t *testing.T) {
 
 	result := decodeCatalogResponse(t, res)
 	assert.Equal(t, "google-knowledge-catalog", result.Source)
-	assert.Equal(t, sqlds.CatalogRankingSemantic, result.Ranking)
+	assert.Equal(t, catalog.RankingSemantic, result.Ranking)
 	assert.False(t, result.Incomplete)
 	assert.Equal(t, []string{"", "second"}, searchCalls)
 	assert.Equal(t, []string{
@@ -129,50 +130,50 @@ func TestSearchCatalogMapsHitsToTheSharedContract(t *testing.T) {
 	assert.Equal(t, []string{"/bigquery/v2/projects/catalog-project/datasets/sales"}, datasetCalls)
 
 	require.Len(t, result.Results, 7)
-	assert.Equal(t, sqlds.CatalogEntry{
-		Kind:        sqlds.CatalogEntryKindSchema,
+	assert.Equal(t, catalog.Entry{
+		Kind:        catalog.KindSchema,
 		Name:        "catalog-project.analytics",
 		Path:        []string{"catalog-project", "analytics"},
 		Description: "Catalog description",
 		Attributes:  map[string]string{"location": "US"},
 	}, result.Results[0])
-	assert.Equal(t, sqlds.CatalogEntry{
-		Kind:              sqlds.CatalogEntryKindTable,
+	assert.Equal(t, catalog.Entry{
+		Kind:              catalog.KindTable,
 		Name:              "catalog-project.analytics.churn_scores",
 		Path:              []string{"catalog-project", "analytics", "churn_scores"},
 		Description:       "Catalog description",
 		ParentDescription: "Catalog description",
-		Columns: []sqlds.CatalogColumn{
+		Columns: []catalog.Column{
 			{Name: "customer_id", Type: "STRING", Description: "Stable billing identifier"},
-			{Name: "subscription", Type: "STRUCT", Fields: []sqlds.CatalogColumn{
+			{Name: "subscription", Type: "STRUCT", Fields: []catalog.Column{
 				{Name: "ended_at", Type: "TIMESTAMP", Description: "When the paid subscription ended"},
 			}},
 			{Name: "tags", Type: "ARRAY<STRING>"},
 		},
-		ColumnsStatus: sqlds.CatalogColumnsAvailable,
+		ColumnsStatus: catalog.ColumnsAvailable,
 		Attributes:    map[string]string{"location": "US", "tableType": "TABLE"},
 	}, result.Results[1])
 
 	view := result.Results[2]
 	assert.Equal(t, "catalog-project.sales.churn_view", view.Name)
-	assert.Equal(t, sqlds.CatalogEntryKindView, view.Kind)
+	assert.Equal(t, catalog.KindView, view.Kind)
 	assert.Equal(t, "MATERIALIZED_VIEW", view.Attributes["tableType"])
 	assert.Equal(t, "Historical sales and churn", view.ParentDescription)
 
 	history := result.Results[3]
 	assert.Equal(t, "catalog-project.sales.churn_history", history.Name)
 	assert.Equal(t, "BigQuery description", history.Description, "falls back to the BigQuery description")
-	assert.Equal(t, sqlds.CatalogColumnsAvailable, history.ColumnsStatus)
+	assert.Equal(t, catalog.ColumnsAvailable, history.ColumnsStatus)
 
 	archive := result.Results[4]
 	assert.Equal(t, "catalog-project.sales.churn_archive", archive.Name)
-	assert.Equal(t, sqlds.CatalogColumnsUnavailable, archive.ColumnsStatus)
+	assert.Equal(t, catalog.ColumnsUnavailable, archive.ColumnsStatus)
 	assert.Empty(t, archive.Columns)
 
 	snapshot := result.Results[6]
 	assert.Equal(t, "catalog-project.sales.churn_snapshot", snapshot.Name)
-	assert.Equal(t, sqlds.CatalogEntryKindTable, snapshot.Kind)
-	assert.Equal(t, sqlds.CatalogColumnsNotFetched, snapshot.ColumnsStatus)
+	assert.Equal(t, catalog.KindTable, snapshot.Kind)
+	assert.Equal(t, catalog.ColumnsNotFetched, snapshot.ColumnsStatus)
 	assert.Equal(t, "Historical sales and churn", snapshot.ParentDescription)
 }
 
@@ -194,8 +195,8 @@ func TestSearchCatalogReportsViewsFromTheCatalogEntryType(t *testing.T) {
 	require.Len(t, result.Results, 6)
 	last := result.Results[5]
 	assert.Equal(t, "catalog-project.analytics.late_view", last.Name)
-	assert.Equal(t, sqlds.CatalogEntryKindView, last.Kind)
-	assert.Equal(t, sqlds.CatalogColumnsNotFetched, last.ColumnsStatus)
+	assert.Equal(t, catalog.KindView, last.Kind)
+	assert.Equal(t, catalog.ColumnsNotFetched, last.ColumnsStatus)
 }
 
 func TestSearchCatalogKinds(t *testing.T) {
@@ -648,6 +649,17 @@ func TestSearchCatalogResourceTokenErrors(t *testing.T) {
 			service: "oauth2.googleapis.com",
 		},
 		{
+			name: "OAuth token error with a non-error status",
+			err: &oauth2.RetrieveError{
+				Response: &http.Response{
+					StatusCode: http.StatusFound,
+					Request:    &http.Request{URL: &url.URL{Scheme: "https", Host: "oauth2.googleapis.com", Path: "/token"}},
+				},
+			},
+			status:  http.StatusInternalServerError,
+			service: "oauth2.googleapis.com",
+		},
+		{
 			name:   "Google API token error without a service",
 			err:    &googleapi.Error{Code: http.StatusForbidden, Message: "permission denied by the token endpoint"},
 			status: http.StatusForbidden,
@@ -917,11 +929,11 @@ func TestSearchCatalogPreservesHitsAfterEnrichmentTimeout(t *testing.T) {
 	result := decodeCatalogResponse(t, res)
 	require.Len(t, result.Results, 3)
 	assert.Equal(t, "catalog-project.analytics.ready", result.Results[0].Name)
-	assert.Equal(t, sqlds.CatalogColumnsAvailable, result.Results[0].ColumnsStatus)
+	assert.Equal(t, catalog.ColumnsAvailable, result.Results[0].ColumnsStatus)
 	assert.Equal(t, "catalog-project.analytics.retrying", result.Results[1].Name)
-	assert.Equal(t, sqlds.CatalogColumnsUnavailable, result.Results[1].ColumnsStatus)
+	assert.Equal(t, catalog.ColumnsUnavailable, result.Results[1].ColumnsStatus)
 	assert.Equal(t, "catalog-project.analytics.later", result.Results[2].Name)
-	assert.Equal(t, sqlds.CatalogColumnsNotFetched, result.Results[2].ColumnsStatus)
+	assert.Equal(t, catalog.ColumnsNotFetched, result.Results[2].ColumnsStatus)
 	assert.Equal(t, "Analytics dataset", result.Results[2].ParentDescription)
 }
 
@@ -978,9 +990,9 @@ func TestSearchCatalogPreservesHitsWhenMetadataTokenRequestStalls(t *testing.T) 
 	result := decodeCatalogResponse(t, res)
 	require.Len(t, result.Results, 2)
 	assert.Equal(t, "catalog-project.analytics.first", result.Results[0].Name)
-	assert.Equal(t, sqlds.CatalogColumnsUnavailable, result.Results[0].ColumnsStatus)
+	assert.Equal(t, catalog.ColumnsUnavailable, result.Results[0].ColumnsStatus)
 	assert.Equal(t, "catalog-project.analytics.second", result.Results[1].Name)
-	assert.Equal(t, sqlds.CatalogColumnsNotFetched, result.Results[1].ColumnsStatus)
+	assert.Equal(t, catalog.ColumnsNotFetched, result.Results[1].ColumnsStatus)
 	select {
 	case <-started:
 	default:
@@ -1015,7 +1027,7 @@ func TestSearchCatalogHonorsRequestCancellationDuringEnrichment(t *testing.T) {
 	settings := catalogTestSettings("")
 	ctx = backend.WithPluginContext(ctx, backend.PluginContext{DataSourceInstanceSettings: &settings})
 
-	result, err := newBigQueryDatasource().SearchCatalog(ctx, sqlds.CatalogSearchRequest{Query: "churn"})
+	result, err := newBigQueryDatasource().SearchCatalog(ctx, catalog.SearchRequest{Query: "churn"})
 
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, result)
@@ -1094,14 +1106,14 @@ func catalogTestSettings(fields string) backend.DataSourceInstanceSettings {
 	}
 }
 
-func decodeCatalogResponse(t *testing.T, res *backend.CallResourceResponse) sqlds.CatalogSearchResponse {
+func decodeCatalogResponse(t *testing.T, res *backend.CallResourceResponse) catalog.SearchResponse {
 	t.Helper()
-	var result sqlds.CatalogSearchResponse
+	var result catalog.SearchResponse
 	require.NoError(t, json.Unmarshal(res.Body, &result), string(res.Body))
 	return result
 }
 
-func catalogEntryNames(result sqlds.CatalogSearchResponse) []string {
+func catalogEntryNames(result catalog.SearchResponse) []string {
 	var names []string
 	for _, entry := range result.Results {
 		names = append(names, entry.Name)

@@ -16,7 +16,7 @@ import (
 	"github.com/grafana/google-bigquery-datasource/pkg/bigquery/driver"
 	"github.com/grafana/google-bigquery-datasource/pkg/bigquery/types"
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
-	"github.com/grafana/sqlds/v5"
+	"github.com/grafana/sqlds/v5/catalog"
 	"golang.org/x/oauth2"
 	"google.golang.org/api/dataplex/v1"
 	"google.golang.org/api/googleapi"
@@ -27,7 +27,7 @@ const (
 	catalogSearchSource   = "google-knowledge-catalog"
 	catalogSearchPageSize = 50
 	maxCatalogSearchPages = 5
-	maxCatalogSchemas     = sqlds.CatalogSearchDefaultLimit
+	maxCatalogSchemas     = catalog.DefaultLimit
 	// maxCatalogProjectScopes bounds the Knowledge Catalog searches one request
 	// makes, one per allowed project.
 	maxCatalogProjectScopes      = 10
@@ -39,18 +39,18 @@ const (
 	catalogViewEntryType         = "/bigquery-view"
 )
 
-var _ sqlds.CatalogSearcher = (*BigQueryDatasource)(nil)
+var _ catalog.Searcher = (*BigQueryDatasource)(nil)
 
 var (
 	catalogProjectFilterPattern = regexp.MustCompile(`^[a-z0-9-]+(\|[a-z0-9-]+)*$`)
 	// catalogEntryTypes maps each kind to its Knowledge Catalog type predicate.
 	catalogEntryTypes = []struct {
-		kind      sqlds.CatalogEntryKind
+		kind      catalog.EntryKind
 		predicate string
 	}{
-		{sqlds.CatalogEntryKindSchema, "type=dataset"},
-		{sqlds.CatalogEntryKindTable, "type=table"},
-		{sqlds.CatalogEntryKindView, "type=view"},
+		{catalog.KindSchema, "type=dataset"},
+		{catalog.KindTable, "type=table"},
+		{catalog.KindView, "type=view"},
 	}
 )
 
@@ -62,22 +62,22 @@ type catalogSearchScope struct {
 }
 
 type catalogHit struct {
-	entry                             sqlds.CatalogEntry
+	entry                             catalog.Entry
 	project, dataset, table, location string
 }
 
 // SearchCatalog searches Knowledge Catalog for the BigQuery datasets, tables
 // and views the data source can query.
-func (s *BigQueryDatasource) SearchCatalog(ctx context.Context, req sqlds.CatalogSearchRequest) (*sqlds.CatalogSearchResponse, error) {
+func (s *BigQueryDatasource) SearchCatalog(ctx context.Context, req catalog.SearchRequest) (*catalog.SearchResponse, error) {
 	query := strings.TrimSpace(req.Query)
 	if query == "" {
-		return nil, &sqlds.CatalogSearchError{Reason: sqlds.CatalogSearchInvalidRequest, Err: errors.New("query is required")}
+		return nil, &catalog.SearchError{Reason: catalog.ReasonInvalidRequest, Err: errors.New("query is required")}
 	}
 	limit := req.Limit
 	if limit <= 0 {
-		limit = sqlds.CatalogSearchDefaultLimit
+		limit = catalog.DefaultLimit
 	}
-	limit = min(limit, sqlds.CatalogSearchMaxLimit)
+	limit = min(limit, catalog.MaxLimit)
 
 	config := getDatasourceSettings(ctx)
 	if config == nil {
@@ -98,10 +98,10 @@ func (s *BigQueryDatasource) SearchCatalog(ctx context.Context, req sqlds.Catalo
 		return nil, fmt.Errorf("catalog search requires a default project")
 	}
 
-	response := &sqlds.CatalogSearchResponse{
-		Results: []sqlds.CatalogEntry{},
+	response := &catalog.SearchResponse{
+		Results: []catalog.Entry{},
 		Source:  catalogSearchSource,
-		Ranking: sqlds.CatalogRankingSemantic,
+		Ranking: catalog.RankingSemantic,
 	}
 	scopes, allowlist, incomplete, err := s.catalogSearchScopes(ctx, config, settings, project, req.Scope)
 	if err != nil {
@@ -155,7 +155,7 @@ func (s *BigQueryDatasource) SearchCatalog(ctx context.Context, req sqlds.Catalo
 	return response, nil
 }
 
-func catalogSearchQuery(query string, kinds []sqlds.CatalogEntryKind) string {
+func catalogSearchQuery(query string, kinds []catalog.EntryKind) string {
 	predicates := make([]string, 0, len(catalogEntryTypes))
 	for _, entryType := range catalogEntryTypes {
 		if len(kinds) == 0 || slices.Contains(kinds, entryType.kind) {
@@ -171,14 +171,14 @@ func catalogSearchQuery(query string, kinds []sqlds.CatalogEntryKind) string {
 // each allowed project, which may belong to another organization. It returns
 // the allowlist that results must match, or nil when results are not
 // restricted.
-func (s *BigQueryDatasource) catalogSearchScopes(ctx context.Context, config *backend.DataSourceInstanceSettings, settings types.BigQuerySettings, project string, requested *sqlds.CatalogScope) ([]catalogSearchScope, *driver.DatasetAllowlist, bool, error) {
-	var catalog string
+func (s *BigQueryDatasource) catalogSearchScopes(ctx context.Context, config *backend.DataSourceInstanceSettings, settings types.BigQuerySettings, project string, requested *catalog.Scope) ([]catalogSearchScope, *driver.DatasetAllowlist, bool, error) {
+	var requestedProject string
 	if requested != nil {
-		catalog = requested.Catalog
+		requestedProject = requested.Catalog
 	}
 	if !settings.RestrictToAccessibleDatasets {
-		if catalog != "" {
-			return []catalogSearchScope{{name: "projects/" + catalog}}, nil, false, nil
+		if requestedProject != "" {
+			return []catalogSearchScope{{name: "projects/" + requestedProject}}, nil, false, nil
 		}
 		return []catalogSearchScope{{}}, nil, false, nil
 	}
@@ -196,11 +196,11 @@ func (s *BigQueryDatasource) catalogSearchScopes(ctx context.Context, config *ba
 		incomplete = true
 	}
 
-	if catalog != "" {
-		if !slices.Contains(projectIDs, catalog) {
+	if requestedProject != "" {
+		if !slices.Contains(projectIDs, requestedProject) {
 			return nil, &allowlist, incomplete, nil
 		}
-		return []catalogSearchScope{{name: "projects/" + catalog}}, &allowlist, incomplete, nil
+		return []catalogSearchScope{{name: "projects/" + requestedProject}}, &allowlist, incomplete, nil
 	}
 
 	if len(projectIDs) <= maxCatalogProjectScopes {
@@ -389,14 +389,12 @@ func catalogSearchError(ctx context.Context, service string, err error) error {
 				service = request.URL.Hostname()
 			}
 		}
-		if status < http.StatusBadRequest || status > 599 {
-			status = http.StatusInternalServerError
-		}
+		// catalog.Handler answers a status outside 400-599 with the reason's status.
 		const message = "could not acquire a Google Cloud access token"
 		logger.Warn(message, "code", status, "service", service)
-		return &sqlds.CatalogSearchError{
+		return &catalog.SearchError{
 			StatusCode: status,
-			Reason:     sqlds.CatalogSearchCredentialAcquisitionFailed,
+			Reason:     catalog.ReasonCredentialAcquisitionFailed,
 			Service:    service,
 			Err:        errors.New(message),
 		}
@@ -412,15 +410,15 @@ func catalogSearchError(ctx context.Context, service string, err error) error {
 		message = http.StatusText(googleErr.Code)
 	}
 	logger.Warn("Catalog search failed", "code", googleErr.Code, "reason", reason, "service", service, "error", message)
-	return &sqlds.CatalogSearchError{StatusCode: googleErr.Code, Reason: reason, Service: service, Err: errors.New(message)}
+	return &catalog.SearchError{StatusCode: googleErr.Code, Reason: reason, Service: service, Err: errors.New(message)}
 }
 
-func catalogErrorDetails(googleErr *googleapi.Error, service string) (sqlds.CatalogSearchErrorReason, string) {
+func catalogErrorDetails(googleErr *googleapi.Error, service string) (catalog.ErrorReason, string) {
 	switch googleErr.Code {
 	case http.StatusUnauthorized:
-		return sqlds.CatalogSearchAuthenticationRequired, service
+		return catalog.ReasonAuthenticationRequired, service
 	case http.StatusTooManyRequests:
-		return sqlds.CatalogSearchRateLimited, service
+		return catalog.ReasonRateLimited, service
 	case http.StatusForbidden:
 		// Google APIs use 403 for insufficient scopes, a disabled API, and
 		// permission failures. ErrorInfo distinguishes these cases.
@@ -435,12 +433,12 @@ func catalogErrorDetails(googleErr *googleapi.Error, service string) (sqlds.Cata
 			}
 			switch info["reason"] {
 			case "ACCESS_TOKEN_SCOPE_INSUFFICIENT":
-				return sqlds.CatalogSearchInsufficientScope, service
+				return catalog.ReasonInsufficientScope, service
 			case "SERVICE_DISABLED":
-				return sqlds.CatalogSearchServiceDisabled, service
+				return catalog.ReasonServiceDisabled, service
 			}
 		}
-		return sqlds.CatalogSearchPermissionDenied, service
+		return catalog.ReasonPermissionDenied, service
 	default:
 		return "", service
 	}
@@ -449,7 +447,7 @@ func catalogErrorDetails(googleErr *googleapi.Error, service string) (sqlds.Cata
 func (s *BigQueryDatasource) enrichCatalogResults(ctx context.Context, hits []catalogHit) {
 	datasetDescriptions := make(map[string]string)
 	for _, hit := range hits {
-		if hit.entry.Kind == sqlds.CatalogEntryKindSchema && hit.entry.Description != "" {
+		if hit.entry.Kind == catalog.KindSchema && hit.entry.Description != "" {
 			datasetDescriptions[hit.entry.Name] = hit.entry.Description
 		}
 	}
@@ -457,15 +455,15 @@ func (s *BigQueryDatasource) enrichCatalogResults(ctx context.Context, hits []ca
 	schemasFetched := 0
 	for i := range hits {
 		hit := &hits[i]
-		if hit.entry.Kind == sqlds.CatalogEntryKindSchema {
+		if hit.entry.Kind == catalog.KindSchema {
 			continue
 		}
-		hit.entry.ColumnsStatus = sqlds.CatalogColumnsNotFetched
+		hit.entry.ColumnsStatus = catalog.ColumnsNotFetched
 		if schemasFetched == maxCatalogSchemas || ctx.Err() != nil {
 			continue
 		}
 		schemasFetched++
-		hit.entry.ColumnsStatus = sqlds.CatalogColumnsUnavailable
+		hit.entry.ColumnsStatus = catalog.ColumnsUnavailable
 		metadata, err := s.TableSchema(ctx, TableSchemaArgs{
 			Project: hit.project, Dataset: hit.dataset, Table: hit.table, Location: hit.location,
 		})
@@ -478,13 +476,13 @@ func (s *BigQueryDatasource) enrichCatalogResults(ctx context.Context, hits []ca
 				hit.entry.Attributes = withCatalogAttribute(hit.entry.Attributes, "tableType", string(metadata.Type))
 			}
 			if metadata.Type == bq.ViewTable || metadata.Type == bq.MaterializedView {
-				hit.entry.Kind = sqlds.CatalogEntryKindView
+				hit.entry.Kind = catalog.KindView
 			}
 			if hit.entry.Description == "" {
 				hit.entry.Description = metadata.Description
 			}
 			if len(metadata.Schema) > 0 {
-				hit.entry.ColumnsStatus = sqlds.CatalogColumnsAvailable
+				hit.entry.ColumnsStatus = catalog.ColumnsAvailable
 				hit.entry.Columns = catalogColumns(metadata.Schema)
 			}
 		}
@@ -497,17 +495,17 @@ func (s *BigQueryDatasource) enrichCatalogResults(ctx context.Context, hits []ca
 
 	for i := range hits {
 		hit := &hits[i]
-		if hit.entry.Kind != sqlds.CatalogEntryKindSchema {
+		if hit.entry.Kind != catalog.KindSchema {
 			hit.entry.ParentDescription = datasetDescriptions[hit.project+"."+hit.dataset]
 		}
 	}
 }
 
-func catalogColumns(schema types.TableSchema) []sqlds.CatalogColumn {
+func catalogColumns(schema types.TableSchema) []catalog.Column {
 	if len(schema) == 0 {
 		return nil
 	}
-	columns := make([]sqlds.CatalogColumn, 0, len(schema))
+	columns := make([]catalog.Column, 0, len(schema))
 	for _, field := range schema {
 		if field == nil {
 			continue
@@ -519,7 +517,7 @@ func catalogColumns(schema types.TableSchema) []sqlds.CatalogColumn {
 		if field.Repeated {
 			columnType = "ARRAY<" + columnType + ">"
 		}
-		columns = append(columns, sqlds.CatalogColumn{
+		columns = append(columns, catalog.Column{
 			Name:        field.Name,
 			Type:        columnType,
 			Description: field.Description,
@@ -581,15 +579,15 @@ func catalogSearchHit(result *dataplex.GoogleCloudDataplexV1SearchEntriesResult)
 	}
 
 	hit := catalogHit{location: match[1], project: match[2], dataset: match[3], table: match[4]}
-	hit.entry = sqlds.CatalogEntry{
-		Kind: sqlds.CatalogEntryKindSchema,
+	hit.entry = catalog.Entry{
+		Kind: catalog.KindSchema,
 		Name: hit.project + "." + hit.dataset,
 		Path: []string{hit.project, hit.dataset},
 	}
 	if hit.table != "" {
-		hit.entry.Kind = sqlds.CatalogEntryKindTable
+		hit.entry.Kind = catalog.KindTable
 		if strings.HasSuffix(entry.EntryType, catalogViewEntryType) {
-			hit.entry.Kind = sqlds.CatalogEntryKindView
+			hit.entry.Kind = catalog.KindView
 		}
 		hit.entry.Name += "." + hit.table
 		hit.entry.Path = append(hit.entry.Path, hit.table)
