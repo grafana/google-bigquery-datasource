@@ -95,7 +95,15 @@ func NewDatasource(ctx context.Context, settings backend.DataSourceInstanceSetti
 	ds.CustomRoutes = newResourceHandler(s).Routes()
 	ds.PostCheckHealth = s.checkHealthProjects
 
-	return ds.NewDatasource(ctx, settings)
+	instance, err := ds.NewDatasource(ctx, settings)
+	if err != nil {
+		return nil, err
+	}
+	sqlDS, ok := instance.(*sqlds.SQLDatasource)
+	if !ok {
+		return nil, fmt.Errorf("unexpected sqlds instance type %T", instance)
+	}
+	return &usageDatasource{sqlDS}, nil
 }
 
 func newBigQueryDatasource() *BigQueryDatasource {

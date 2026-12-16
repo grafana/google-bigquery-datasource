@@ -1138,9 +1138,9 @@ func newCatalogTestDatasource(t *testing.T, ctx context.Context, settings backen
 	t.Helper()
 	instance, err := NewDatasource(ctx, settings)
 	require.NoError(t, err)
-	ds := instance.(*sqlds.SQLDatasource)
+	ds := instance.(*usageDatasource)
 	t.Cleanup(ds.Dispose)
-	return ds
+	return ds.SQLDatasource
 }
 
 func callCatalogResource(t *testing.T, ctx context.Context, settings backend.DataSourceInstanceSettings, method, body string) *backend.CallResourceResponse {
