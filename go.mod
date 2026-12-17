@@ -8,7 +8,7 @@ require (
 	github.com/grafana/dsconfig/schema v0.0.13
 	github.com/grafana/grafana-google-sdk-go v0.4.2
 	github.com/grafana/grafana-plugin-sdk-go v0.299.0
-	github.com/grafana/macropro v1.1.0
+	github.com/grafana/macropro v1.3.0
 	github.com/grafana/sqlds/v5 v5.4.0
 	github.com/pkg/errors v0.9.1
 	github.com/stretchr/testify v1.12.1
