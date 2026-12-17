@@ -60,7 +60,7 @@ If you're new to Google Cloud or BigQuery, these terms appear throughout the con
 |------|-------------|
 | **Service account** | A Google Cloud identity used by applications. Grafana authenticates to BigQuery as this account (or impersonates another account). |
 | **Service account impersonation** | Grafana uses a low-privilege key only to mint short-lived tokens for a second service account that has BigQuery access. |
-| **Workload Identity Federation (WIF)** | Grafana Cloud exchanges the signed-in user's external identity for a short-lived Google Cloud token. Available on Grafana Cloud only. |
+| **Workload Identity Federation (WIF)** | Exchanges a token from an external identity provider, for the signed-in user or for an application, for a short-lived Google Cloud token. Available on Grafana Cloud only. |
 | **Processing location** | The geographic location where BigQuery runs the query. Leave empty for automatic selection. |
 | **Max bytes billed** | A per-query cost cap. Queries that would scan more than this limit fail instead of running. |
 
@@ -90,7 +90,7 @@ The Google BigQuery data source supports multiple authentication methods. Choose
 | **Google JWT File** | Any deployment that can store a service account key | Yes | Yes |
 | **GCE Default Service Account** | Grafana running on a Google Compute Engine VM | No | Yes |
 | **Service account impersonation** | Delegating BigQuery access without storing a high-privilege key. An option on JWT or GCE, not a standalone type | Yes | Yes |
-| **Workload Identity Federation** | Grafana Cloud users authenticating through an external OIDC provider | Yes (Cloud only) | No |
+| **Workload Identity Federation** | Grafana Cloud users authenticating through an external identity provider, as the signed-in user (User mode) or as an application (Application mode) | Yes (Cloud only) | Application mode only |
 | **Forward OAuth Identity** | Using Google OAuth login in Grafana for interactive queries | Yes | No |
 
 ### Google Service Account key
@@ -163,17 +163,32 @@ To configure service account impersonation in the data source settings:
 
 ### Workload Identity Federation
 
-Use [Google Cloud Workload Identity Federation](https://cloud.google.com/iam/docs/workload-identity-federation) (WIF) to let Grafana users authenticate to BigQuery with an external identity provider (such as Okta or another OIDC provider) instead of a service account key.
+Use [Google Cloud Workload Identity Federation](https://cloud.google.com/iam/docs/workload-identity-federation) (WIF) to authenticate to BigQuery with an external identity provider, such as Microsoft Entra ID or Okta, instead of a service account key.
 
 {{< admonition type="note" >}}
-This authentication method is available on **Grafana Cloud** only. Grafana Cloud exchanges the signed-in user's OIDC ID token for a short-lived Google Cloud access token before the request reaches the plugin.
+This authentication method is available on **Grafana Cloud** only.
 
-Workload Identity Federation and [Forward OAuth Identity](https://grafana.com/docs/plugins/grafana-bigquery-datasource/latest/configure/#forward-oauth-identity) are different authentication types. WIF exchanges an OIDC ID token from the identity provider Grafana uses for SSO. Forward OAuth Identity forwards a Google OAuth access token and queries BigQuery as that Google user. If Grafana users sign in with [Google OAuth](https://grafana.com/docs/grafana/<GRAFANA_VERSION>/setup-grafana/configure-security/configure-authentication/google/), use Forward OAuth Identity.
+Workload Identity Federation and [Forward OAuth Identity](https://grafana.com/docs/plugins/grafana-bigquery-datasource/latest/configure/#forward-oauth-identity) are different authentication types. WIF exchanges a token from an external identity provider. Forward OAuth Identity forwards a Google OAuth access token and queries BigQuery as that Google user. If Grafana users sign in with [Google OAuth](https://grafana.com/docs/grafana/<GRAFANA_VERSION>/setup-grafana/configure-security/configure-authentication/google/) and you want to query as each user, use Forward OAuth Identity.
 {{< /admonition >}}
 
-Configuring Workload Identity Federation involves three systems: Google Cloud, your Grafana Cloud stack, and the data source itself.
+#### Choose an identity mode
 
-#### In Google Cloud
+The **Identity mode** setting selects which identity Google Cloud sees.
+
+| | User mode | Application mode |
+|---|---|---|
+| Identity | The signed-in Grafana user. | An application registered in your identity provider, such as a Microsoft Entra ID app registration or an Okta service app. |
+| How the token is obtained | Grafana Cloud exchanges the signed-in user's OIDC ID token for a short-lived Google Cloud access token before the request reaches the plugin. | The plugin requests a token for the application from the identity provider with the OAuth 2.0 client credentials grant, and exchanges it with Google Cloud itself. |
+| Alerting, recording rules, reports, public dashboards | Not supported. These features run without a signed-in user. | Supported. |
+| BigQuery access | The signed-in user's federated identity, or the impersonated service account. | The application's federated identity, or the impersonated service account. Everyone who can query the data source gets this access. |
+
+User mode is the default. Data sources that were configured for Workload Identity Federation before the **Identity mode** setting existed keep using User mode.
+
+#### Configure User mode
+
+Configuring User mode involves three systems: Google Cloud, your Grafana Cloud stack, and the data source itself.
+
+**In Google Cloud:**
 
 1. Create a [Workload Identity Pool and Provider](https://cloud.google.com/iam/docs/workload-identity-federation-with-other-providers) that trusts your OIDC identity provider. When configuring the provider, set up attribute mappings so that `google.subject` maps to the relevant claim from your identity provider (for example, `assertion.sub`; the exact mapping depends on your provider's claim format).
 1. Grant the BigQuery permissions needed to run queries. How you grant them depends on whether you use service account impersonation:
@@ -182,11 +197,11 @@ Configuring Workload Identity Federation involves three systems: Google Cloud, y
      - **BigQuery Job User**
    - **With impersonation:** create a service account, grant it those same roles, then grant the WIF pool principal the **Service Account Token Creator** role on that service account.
 
-#### In Grafana Cloud
+**In Grafana Cloud:**
 
 1. Configure your Grafana Cloud stack's SSO integration against the same OIDC provider, so the signed-in user's identity is available for Grafana Cloud to exchange for a Google Cloud access token before the request reaches the plugin. Refer to [Configure OAuth2 authentication](https://grafana.com/docs/grafana/<GRAFANA_VERSION>/setup-grafana/configure-security/configure-authentication/generic-oauth/) for setup details.
 
-#### In the data source configuration
+**In the data source configuration:**
 
 1. Open the BigQuery data source settings and select **Workload Identity Federation** as the authentication type.
 1. In the **Workload Identity Pool Provider** field, enter the full resource path of your provider:
@@ -198,9 +213,87 @@ Use the **project number** (a numeric ID such as `123456789`), not the project I
 
 1. If you set up service account impersonation, enter the service account email in the **Service account email** field. If you granted permissions directly to the WIF pool, leave this blank.
 1. Enter the **Default project** where your BigQuery queries run.
+1. Under **Identity mode**, select **User**.
 
 {{< admonition type="note" >}}
-Credentials from Workload Identity Federation are tied to the signed-in user's active session. There is no long-lived credential available to the Grafana backend, so features that run without a user present don't work, including alerting, scheduled reports, and public dashboards. If you rely on these features, use a service account key (JWT) instead.
+In User mode, credentials are tied to the signed-in user's active session. There is no long-lived credential available to the Grafana backend, so features that run without a user present don't work, including alerting, scheduled reports, and public dashboards. If you rely on these features, use Application mode or a service account key (JWT) instead.
+{{< /admonition >}}
+
+#### Configure Application mode
+
+In Application mode, the plugin authenticates as an application registered in your identity provider, so the data source works without a signed-in user. Configuring Application mode involves your identity provider, Google Cloud, and the data source itself. Your Grafana Cloud stack's SSO configuration isn't involved.
+
+**In your identity provider:**
+
+Register an application that can use the OAuth 2.0 client credentials grant, and record its client ID, a client secret, the token endpoint, and the scope to request.
+
+For Microsoft Entra ID:
+
+1. In the Microsoft Entra admin center, create an app registration. It doesn't need a redirect URI.
+1. On the app's **Overview** page, record the **Application (client) ID** (`<CLIENT_ID>`) and the **Directory (tenant) ID** (`<TENANT_ID>`).
+1. Under **Certificates & secrets**, create a client secret and copy its **Value**, not its **Secret ID**. The value is shown only once.
+1. Under **Expose an API**, set the **Application ID URI** to `api://<CLIENT_ID>`. The scope to request is `api://<CLIENT_ID>/.default`.
+1. In the app's **Manifest**, set `requestedAccessTokenVersion` to `2`. Version 2 tokens have the issuer `https://login.microsoftonline.com/<TENANT_ID>/v2.0` and the audience `<CLIENT_ID>`, which the Google Cloud provider must match.
+1. Under **Enterprise applications**, open the same app and record its **Object ID** (`<OBJECT_ID>`). This is the object ID of the app's service principal, which identifies the app in its tokens. It's different from the object ID shown on the app registration page.
+
+For Okta, create an API services app integration that uses the client credentials grant, and a custom scope on the authorization server that issues its tokens. The token endpoint is `https://<OKTA_DOMAIN>/oauth2/<AUTHORIZATION_SERVER_ID>/v1/token`.
+
+{{< admonition type="caution" >}}
+Client secrets can expire. Microsoft Entra ID client secrets last 24 months at most. Record the expiry date, and update the data source with a new secret before the old one expires.
+{{< /admonition >}}
+
+**In Google Cloud:**
+
+1. Enable the **Security Token Service API** in the project that holds the workload identity pool. If you use service account impersonation, also enable the **IAM Service Account Credentials API**.
+1. Create a [workload identity pool and an OIDC provider](https://cloud.google.com/iam/docs/workload-identity-federation-with-other-providers) that trusts your identity provider's application tokens:
+
+   | Provider setting | Value |
+   |---|---|
+   | Issuer (URL) | The issuer of the application's tokens. For Entra ID: `https://login.microsoftonline.com/<TENANT_ID>/v2.0`. For Okta: the authorization server's issuer. |
+   | Allowed audiences | The audience of the application's tokens. For Entra ID: `<CLIENT_ID>`. For Okta: the authorization server's audience. Use **Allowed audiences**, because the default audience doesn't match the identity provider's tokens. |
+   | Attribute mapping | Map `google.subject` to a claim that identifies the application. For Entra ID: `assertion.oid`. For Okta: `assertion.sub`. |
+   | Attribute condition | Recommended. Allow only your application, for example `assertion.tid == '<TENANT_ID>' && assertion.oid == '<OBJECT_ID>'` for Entra ID. |
+
+1. Grant the BigQuery permissions to the application's federated principal:
+
+   `principal://iam.googleapis.com/projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/<POOL_ID>/subject/<SUBJECT>`
+
+   `<SUBJECT>` is the value that `google.subject` maps to, such as the Entra ID service principal's object ID.
+
+   - **Without impersonation:** grant the principal the **BigQuery Job User** role (`roles/bigquery.jobUser`) on the default project, and the **BigQuery Data Viewer** role (`roles/bigquery.dataViewer`) on the datasets you query:
+
+     ```sh
+     gcloud projects add-iam-policy-binding <DEFAULT_PROJECT_ID> \
+       --role=roles/bigquery.jobUser \
+       --member="principal://iam.googleapis.com/projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/<POOL_ID>/subject/<SUBJECT>"
+     ```
+
+   - **With impersonation:** create a service account, grant it those same roles, then grant the principal the **Workload Identity User** role (`roles/iam.workloadIdentityUser`) on that service account:
+
+     ```sh
+     gcloud iam service-accounts add-iam-policy-binding <SERVICE_ACCOUNT_EMAIL> \
+       --role=roles/iam.workloadIdentityUser \
+       --member="principal://iam.googleapis.com/projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/<POOL_ID>/subject/<SUBJECT>"
+     ```
+
+   IAM changes can take a few minutes to take effect.
+
+**In the data source configuration:**
+
+1. Open the BigQuery data source settings and select **Workload Identity Federation** as the authentication type.
+1. In the **Workload Identity Pool Provider** field, enter the full resource path of your provider, using the project number: `projects/<project-number>/locations/global/workloadIdentityPools/<pool-id>/providers/<provider-id>`.
+1. If you set up service account impersonation, enter the service account email in the **Service account email** field. Otherwise, leave it blank.
+1. Enter the **Default project** where your BigQuery queries run.
+1. Under **Identity mode**, select **Application**.
+1. In **Identity provider token URL**, enter the identity provider's token endpoint, for example `https://login.microsoftonline.com/<TENANT_ID>/oauth2/v2.0/token` for Entra ID. This is different from the issuer URL configured in Google Cloud.
+1. In **Client ID** and **Client secret**, enter the application's client ID and client secret.
+1. In **Scopes**, enter the scope to request, for example `api://<CLIENT_ID>/.default` for Entra ID.
+1. Click **Save & test** to verify the connection.
+
+{{< admonition type="note" >}}
+In Application mode, everyone who can query the data source, and every alert rule that uses it, gets the application's BigQuery permissions. Grant only the access your dashboards and alerts need, and use [data source permissions](https://grafana.com/docs/grafana/<GRAFANA_VERSION>/administration/data-source-management/#data-source-permissions) to control who can query it.
+
+The BigQuery Storage API doesn't work with Workload Identity Federation. Leave **Use Storage API** turned off in queries that use this data source.
 {{< /admonition >}}
 
 ### Forward OAuth Identity
@@ -370,6 +463,31 @@ datasources:
       defaultProject: <DEFAULT_PROJECT_ID>
 ```
 
+### Workload Identity Federation in Application mode
+
+Available on Grafana Cloud only.
+
+```yaml
+apiVersion: 1
+datasources:
+  - name: BigQuery
+    type: grafana-bigquery-datasource
+    editable: true
+    enabled: true
+    jsonData:
+      authenticationType: workloadIdentityFederation
+      wifIdentityMode: application
+      workloadIdentityPoolProvider: projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/<POOL>/providers/<PROVIDER>
+      wifServiceAccountEmail: <SERVICE_ACCOUNT_EMAIL> # optional
+      defaultProject: <DEFAULT_PROJECT_ID>
+      wifIdpTokenUrl: https://login.microsoftonline.com/<TENANT_ID>/oauth2/v2.0/token
+      wifIdpClientId: <CLIENT_ID>
+      wifIdpScopes:
+        - api://<CLIENT_ID>/.default
+    secureJsonData:
+      wifIdpClientSecret: <CLIENT_SECRET>
+```
+
 ### Forward OAuth Identity
 
 ```yaml
@@ -421,6 +539,10 @@ datasources:
 | `serviceAccountToImpersonate`  | string  | Email of service account to impersonate                                                           |
 | `workloadIdentityPoolProvider` | string  | WIF provider resource path (required for `workloadIdentityFederation`, Grafana Cloud only)        |
 | `wifServiceAccountEmail`       | string  | Service account to impersonate via WIF (optional, Grafana Cloud only)                             |
+| `wifIdentityMode`              | string  | WIF identity mode: `user` (default) or `application`                                              |
+| `wifIdpTokenUrl`               | string  | Identity provider OAuth 2.0 token endpoint (required for WIF Application mode)                    |
+| `wifIdpClientId`               | string  | Client ID of the identity provider application (required for WIF Application mode)                |
+| `wifIdpScopes`                 | array   | Scopes to request from the identity provider (WIF Application mode)                               |
 | `oauthPassThru`                | boolean | Enable OAuth pass-through (required for `forwardOAuthIdentity`)                                   |
 | `processingLocation`           | string  | Query processing location (for example, `US`, `EU`, `us-central1`)                                |
 | `MaxBytesBilled`               | integer | Maximum bytes billed per query                                                                    |
@@ -432,6 +554,7 @@ datasources:
 | Secure Key   | Type   | Description                              |
 | ------------ | ------ | ---------------------------------------- |
 | `privateKey` | string | Service account private key (PEM format) |
+| `wifIdpClientSecret` | string | Client secret of the identity provider application (required for WIF Application mode) |
 
 ## Provision with Terraform
 

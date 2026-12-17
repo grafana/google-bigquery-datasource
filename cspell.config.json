@@ -13,6 +13,7 @@
     "nolint",
     "golangci",
     "gosec",
+    "AADSTS",
     "GOPATH",
     "BIGNUMERIC",
     "BYTEINT",

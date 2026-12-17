@@ -186,7 +186,7 @@ For policies that limit long-lived keys:
 
 - **Service account impersonation** still stores a JWT, but that key only needs permission to mint tokens. The impersonated account holds BigQuery access. Refer to [Service account impersonation](https://grafana.com/docs/plugins/grafana-bigquery-datasource/latest/configure/#service-account-impersonation).
 - **GCE Default Service Account** stores no key. Use it when Grafana runs on a GCE VM.
-- **Workload Identity Federation** stores no key, but it's Grafana Cloud only and doesn't support alerting. Refer to [Workload Identity Federation](https://grafana.com/docs/plugins/grafana-bigquery-datasource/latest/configure/#workload-identity-federation).
+- **Workload Identity Federation** stores no Google Cloud key, and it's Grafana Cloud only. User mode doesn't support alerting. Application mode supports alerting but stores a client secret for your identity provider. Refer to [Workload Identity Federation](https://grafana.com/docs/plugins/grafana-bigquery-datasource/latest/configure/#workload-identity-federation).
 
 ### "Service account impersonation failed"
 
@@ -206,6 +206,8 @@ For policies that limit long-lived keys:
 For detailed setup instructions including `gcloud` commands, refer to [Service account impersonation](https://grafana.com/docs/plugins/grafana-bigquery-datasource/latest/configure/#service-account-impersonation).
 
 ### Workload Identity Federation authentication failing
+
+This section covers User mode. For Application mode, refer to [Workload Identity Federation Application mode failing](#workload-identity-federation-application-mode-failing).
 
 **Symptoms:**
 
@@ -230,6 +232,31 @@ Credentials from Workload Identity Federation are tied to the signed-in user's a
 {{< /admonition >}}
 
 For detailed setup instructions, refer to [Workload Identity Federation](https://grafana.com/docs/plugins/grafana-bigquery-datasource/latest/configure/#workload-identity-federation).
+
+### Workload Identity Federation Application mode failing
+
+**Symptoms:**
+
+- **Save & test** or queries fail on a data source that uses Workload Identity Federation in Application mode
+- Errors start with `Workload Identity Federation (application)`
+
+**Solutions:**
+
+Find the message in the error, then check the matching cause:
+
+| Error contains | Cause | Solution |
+|---|---|---|
+| `is not configured correctly` | A required Application mode field is empty or invalid. | Fill in the fields the message lists. The **Identity provider token URL** must use `https`. |
+| `could not get a Google access token` and `404` | The **Identity provider token URL** is wrong. | Use the token endpoint, for example `https://login.microsoftonline.com/<TENANT_ID>/oauth2/v2.0/token`, not the issuer URL (`https://login.microsoftonline.com/<TENANT_ID>/v2.0`). |
+| `could not get a Google access token` and `AADSTS7000215` | The client secret is wrong or has expired. | Create a new client secret and enter its **Value**, not its **Secret ID**. |
+| `could not get a Google access token` and `AADSTS700016` | The client ID doesn't exist in the tenant in the token URL. | Check the **Client ID** and the tenant ID in the token URL. |
+| `could not get a Google access token` and `AADSTS500011` or `AADSTS70011` | The scope is wrong, or the app has no Application ID URI. | Set **Expose an API** > **Application ID URI** to `api://<CLIENT_ID>`, and use the scope `api://<CLIENT_ID>/.default`. |
+| `could not get a Google access token` and `invalid_grant` | Google Cloud rejected the identity provider's token. The issuer, the allowed audiences, or the attribute condition of the workload identity pool provider doesn't match the token. | For Entra ID, set `requestedAccessTokenVersion` to `2` in the app manifest, and check that the provider's issuer is `https://login.microsoftonline.com/<TENANT_ID>/v2.0` and its allowed audience is `<CLIENT_ID>`. Check that the attribute condition uses the service principal's object ID from **Enterprise applications**. |
+| `could not get a Google access token` and `generateAccessToken` with `403` | The application's principal can't impersonate the service account. | Grant the principal the **Workload Identity User** role (`roles/iam.workloadIdentityUser`) on the service account, or clear **Service account email** to use the principal directly. |
+| `Google rejected the Workload Identity Federation (application) token` | BigQuery returned `401` for the federated token. | Verify the **Workload Identity Pool Provider** path and, if set, the **Service account email**. |
+| `missing permissions to run queries` | The principal, or the impersonated service account, has no BigQuery access. | Grant **BigQuery Job User** on the default project and **BigQuery Data Viewer** on the datasets you query. With a **Service account email**, grant the roles to the service account, not to the principal. IAM changes can take a few minutes to take effect. |
+
+For detailed setup instructions, refer to [Configure Application mode](https://grafana.com/docs/plugins/grafana-bigquery-datasource/latest/configure/#configure-application-mode).
 
 ### Forward OAuth Identity not working
 
