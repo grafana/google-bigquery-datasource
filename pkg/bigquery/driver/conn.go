@@ -14,6 +14,7 @@ import (
 	bq "cloud.google.com/go/bigquery"
 	"github.com/grafana/google-bigquery-datasource/pkg/bigquery/types"
 	"github.com/grafana/google-bigquery-datasource/pkg/bigquery/utils"
+	"github.com/grafana/grafana-google-sdk-go/pkg/tokenprovider"
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/log"
 	"google.golang.org/api/googleapi"
@@ -244,8 +245,19 @@ func (c *Conn) Ping(ctx context.Context) (err error) {
 
 		isTokenForwarding := c.cfg.AuthenticationType == "forwardOAuthIdentity" ||
 			c.cfg.AuthenticationType == "workloadIdentityFederation"
-		if statusCode == 403 && isTokenForwarding {
+		// Workload Identity Federation with an application identity gets its token
+		// from the identity provider itself, so token failures are described with the
+		// shared messages from grafana-google-sdk-go.
+		isWIFApp := c.cfg.AuthenticationType == tokenprovider.AuthTypeWIFApp
+		if isWIFApp {
+			if msg, ok := tokenprovider.WIFAppTokenErrorMessage(err); ok {
+				return backend.DownstreamErrorf("[%s] %s", category, msg)
+			}
+		}
+		if statusCode == 403 && (isTokenForwarding || isWIFApp) {
 			return backend.DownstreamErrorf("[%s] connected to BigQuery but missing permissions to run queries%s. Verify the authenticated principal has bigquery.jobs.create on the project and bigquery.dataViewer on the dataset/table", category, gcpMsg)
+		} else if statusCode == 401 && isWIFApp {
+			return backend.DownstreamErrorf("[%s] Google rejected the Workload Identity Federation (application) token%s. %s", category, gcpMsg, tokenprovider.WIFAppUnauthorizedHint)
 		} else if statusCode == 401 && isTokenForwarding {
 			return backend.DownstreamErrorf("[%s] unauthorized to connect to BigQuery%s. Verify the identity token is valid and not expired", category, gcpMsg)
 		}

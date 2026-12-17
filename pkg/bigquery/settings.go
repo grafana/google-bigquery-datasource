@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/grafana/google-bigquery-datasource/pkg/bigquery/types"
+	"github.com/grafana/grafana-google-sdk-go/pkg/tokenprovider"
 	"github.com/grafana/grafana-google-sdk-go/pkg/utils"
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
 	"golang.org/x/oauth2/google"
@@ -37,6 +38,14 @@ func loadSettings(config *backend.DataSourceInstanceSettings) (types.BigQuerySet
 
 	settings.DatasourceId = config.ID
 	settings.Updated = config.Updated
+
+	if tokenprovider.IsWIFApplicationIdentity(settings.AuthenticationType, settings.WifIdentityMode) {
+		// Both spellings select the same mode. The editor sets oauthPassThru for every
+		// WIF data source, but an application identity does not forward the caller's token.
+		settings.AuthenticationType = tokenprovider.AuthTypeWIFApp
+		settings.OAuthPassthroughEnabled = false
+		settings.WifIdpClientSecret = config.DecryptedSecureJSONData[tokenprovider.WIFAppClientSecretKey]
+	}
 
 	return settings, nil
 }

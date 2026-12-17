@@ -136,7 +136,7 @@ func TestGetMiddleware(t *testing.T) {
 		settings := baseSettings
 		settings.AuthenticationType = ""
 
-		middleware, err := getMiddleware(settings, bigQueryRoute)
+		middleware, err := getMiddleware(settings, bigQueryRoute, httpclient.Options{})
 
 		assert.NotNil(t, middleware)
 		assert.NoError(t, err)
@@ -146,7 +146,7 @@ func TestGetMiddleware(t *testing.T) {
 		settings := baseSettings
 		settings.AuthenticationType = "unsupported-auth-type"
 
-		middleware, err := getMiddleware(settings, bigQueryRoute)
+		middleware, err := getMiddleware(settings, bigQueryRoute, httpclient.Options{})
 
 		assert.NotNil(t, middleware)
 		assert.NoError(t, err)
@@ -156,7 +156,7 @@ func TestGetMiddleware(t *testing.T) {
 		settings := baseSettings
 		settings.AuthenticationType = "gce"
 
-		middleware, err := getMiddleware(settings, bigQueryRoute)
+		middleware, err := getMiddleware(settings, bigQueryRoute, httpclient.Options{})
 
 		assert.NotNil(t, middleware)
 		assert.NoError(t, err)
@@ -166,7 +166,7 @@ func TestGetMiddleware(t *testing.T) {
 		settings := baseSettings
 		settings.AuthenticationType = "jwt"
 
-		middleware, err := getMiddleware(settings, bigQueryRoute)
+		middleware, err := getMiddleware(settings, bigQueryRoute, httpclient.Options{})
 
 		assert.NotNil(t, middleware)
 		assert.NoError(t, err)
@@ -177,7 +177,7 @@ func TestGetMiddleware(t *testing.T) {
 		settings.AuthenticationType = "jwt"
 		settings.ClientEmail = "" // Missing required field
 
-		middleware, err := getMiddleware(settings, bigQueryRoute)
+		middleware, err := getMiddleware(settings, bigQueryRoute, httpclient.Options{})
 
 		assert.Nil(t, middleware)
 		require.Error(t, err)
@@ -189,7 +189,7 @@ func TestGetMiddleware(t *testing.T) {
 		settings.AuthenticationType = ""
 		settings.DefaultProject = "" // Missing required field
 
-		middleware, err := getMiddleware(settings, bigQueryRoute)
+		middleware, err := getMiddleware(settings, bigQueryRoute, httpclient.Options{})
 
 		assert.Nil(t, middleware)
 		require.Error(t, err)
@@ -201,7 +201,7 @@ func TestGetMiddleware(t *testing.T) {
 		settings.AuthenticationType = "unsupported-type"
 		settings.PrivateKey = "" // Missing required field
 
-		middleware, err := getMiddleware(settings, bigQueryRoute)
+		middleware, err := getMiddleware(settings, bigQueryRoute, httpclient.Options{})
 
 		assert.Nil(t, middleware)
 		require.Error(t, err)
@@ -212,7 +212,7 @@ func TestGetMiddleware(t *testing.T) {
 		settings := baseSettings
 		settings.AuthenticationType = "forwardOAuthIdentity"
 
-		middleware, err := getMiddleware(settings, bigQueryRoute)
+		middleware, err := getMiddleware(settings, bigQueryRoute, httpclient.Options{})
 
 		assert.Nil(t, middleware)
 		require.Error(t, err)
@@ -223,7 +223,7 @@ func TestGetMiddleware(t *testing.T) {
 		settings := baseSettings
 		settings.AuthenticationType = "workloadIdentityFederation"
 
-		middleware, err := getMiddleware(settings, bigQueryRoute)
+		middleware, err := getMiddleware(settings, bigQueryRoute, httpclient.Options{})
 
 		assert.Nil(t, middleware)
 		require.Error(t, err)

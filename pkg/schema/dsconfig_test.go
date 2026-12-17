@@ -17,6 +17,6 @@ func TestPlugin(t *testing.T) {
 		ID:                types.PluginID,
 		ConfigSchemaJSON:  configSchemaJSON,
 		SettingsJSONModel: types.BigQuerySettings{},
-		SecureKeys:        []string{"privateKey"},
+		SecureKeys:        []string{"privateKey", "wifIdpClientSecret"},
 	})
 }

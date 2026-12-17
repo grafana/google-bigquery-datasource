@@ -29,10 +29,10 @@ Before setting up alerts:
 
 - [Configure the Google BigQuery data source](https://grafana.com/docs/plugins/grafana-bigquery-datasource/latest/configure/)
 - Understand [Grafana Alerting](https://grafana.com/docs/grafana/<GRAFANA_VERSION>/alerting/)
-- Ensure your BigQuery credentials are configured using a method that doesn't require user interaction (service account key, GCE default service account, or service account impersonation)
+- Ensure your BigQuery credentials are configured using a method that doesn't require user interaction (service account key, GCE default service account, service account impersonation, or Workload Identity Federation in Application mode)
 
 {{< admonition type="note" >}}
-Alerting doesn't work with **Forward OAuth Identity** or **Workload Identity Federation**. Grafana alerting runs in the background and requires credentials that are always available. Those methods are tied to the signed-in user's session, so they aren't available when no user is present. If you rely on alerting, use a service account key (JWT), GCE Default Service Account, or service account impersonation.
+Alerting doesn't work with **Forward OAuth Identity** or **Workload Identity Federation** in User mode. Grafana alerting runs in the background and requires credentials that are always available. Those methods are tied to the signed-in user's session, so they aren't available when no user is present. If you rely on alerting, use a service account key (JWT), GCE Default Service Account, service account impersonation, or Workload Identity Federation in [Application mode](https://grafana.com/docs/plugins/grafana-bigquery-datasource/latest/configure/#configure-application-mode).
 {{< /admonition >}}
 
 ## Create an alert rule

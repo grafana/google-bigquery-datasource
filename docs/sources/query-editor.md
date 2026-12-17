@@ -303,7 +303,7 @@ To enable the Storage API:
 - **Builder mode:** Expand the **Options** section at the bottom and toggle **Use Storage API**.
 
 {{< admonition type="note" >}}
-The Storage API doesn't work with Forward OAuth Identity authentication.
+The Storage API doesn't work with Forward OAuth Identity or Workload Identity Federation authentication.
 {{< /admonition >}}
 
 ## Query options

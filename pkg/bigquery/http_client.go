@@ -2,11 +2,13 @@ package bigquery
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 
 	"github.com/grafana/google-bigquery-datasource/pkg/bigquery/types"
 	"github.com/grafana/grafana-google-sdk-go/pkg/tokenprovider"
+	"github.com/grafana/grafana-plugin-sdk-go/backend"
 	"github.com/grafana/grafana-plugin-sdk-go/backend/httpclient"
 	"golang.org/x/oauth2"
 )
@@ -109,7 +111,7 @@ var routes = map[string]routeInfo{
 	},
 }
 
-func getMiddleware(settings types.BigQuerySettings, routePath string) (httpclient.Middleware, error) {
+func getMiddleware(settings types.BigQuerySettings, routePath string, opts httpclient.Options) (httpclient.Middleware, error) {
 	providerConfig := tokenprovider.Config{
 		RoutePath:         routePath,
 		RouteMethod:       routes[routePath].method,
@@ -127,6 +129,28 @@ func getMiddleware(settings types.BigQuerySettings, routePath string) (httpclien
 		} else {
 			provider = tokenprovider.NewGceAccessTokenProvider(providerConfig)
 		}
+
+	case tokenprovider.AuthTypeWIFApp:
+		tokenClient, err := newWIFAppTokenHTTPClient(opts)
+		if err != nil {
+			return nil, err
+		}
+		providerConfig.WIFAppConfig = &tokenprovider.WIFAppConfig{
+			PoolProvider:        settings.WorkloadIdentityPoolProvider,
+			ServiceAccountEmail: settings.WifServiceAccountEmail,
+			IdpTokenURL:         settings.WifIdpTokenURL,
+			IdpClientID:         settings.WifIdpClientID,
+			IdpClientSecret:     settings.WifIdpClientSecret,
+			IdpScopes:           settings.WifIdpScopes,
+			HTTPClient:          tokenClient,
+		}
+		wifProvider, err := tokenprovider.NewWIFAppAccessTokenProvider(providerConfig)
+		if err != nil {
+			// A settings problem the user has to fix. The message names the settings
+			// involved and reads the same as in the other Google data sources.
+			return nil, backend.DownstreamError(errors.New(tokenprovider.WIFAppConfigErrorMessage(err)))
+		}
+		provider = wifProvider
 
 	case "forwardOAuthIdentity", "workloadIdentityFederation":
 		// Token forwarding is handled by newHTTPClient; getMiddleware should not be
@@ -176,13 +200,29 @@ func newHTTPClient(settings types.BigQuerySettings, opts httpclient.Options, rou
 
 		return httpclient.New(opts)
 	}
-	m, err := getMiddleware(settings, route)
+	m, err := getMiddleware(settings, route, opts)
 	if err != nil {
 		return nil, err
 	}
 
 	opts.Middlewares = append(opts.Middlewares, m)
 	return httpclient.New(opts)
+}
+
+// newWIFAppTokenHTTPClient returns the client for the Workload Identity
+// Federation token calls (identity provider, STS, IAM Credentials). It keeps the
+// data source's TLS, timeout and proxy settings, but none of its middlewares, so
+// custom headers and other request changes meant for the Google APIs are not
+// sent to the identity provider.
+func newWIFAppTokenHTTPClient(opts httpclient.Options) (*http.Client, error) {
+	opts.Middlewares = []httpclient.Middleware{}
+	opts.ConfigureMiddleware = nil
+	opts.ForwardHTTPHeaders = false
+	transport, err := httpclient.GetTransport(opts)
+	if err != nil {
+		return nil, fmt.Errorf("creating the workload identity federation token client: %w", err)
+	}
+	return &http.Client{Transport: transport}, nil
 }
 
 func validateDataSourceSettings(settings types.BigQuerySettings) error {
