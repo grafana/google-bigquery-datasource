@@ -13,6 +13,7 @@ import (
 
 	bq "cloud.google.com/go/bigquery"
 	"cloud.google.com/go/compute/metadata"
+	"github.com/grafana/google-bigquery-datasource/pkg/bigquery/api"
 	"github.com/grafana/google-bigquery-datasource/pkg/bigquery/driver"
 	"github.com/grafana/google-bigquery-datasource/pkg/bigquery/types"
 	"github.com/grafana/grafana-plugin-sdk-go/backend"
@@ -43,6 +44,7 @@ var _ catalog.Searcher = (*BigQueryDatasource)(nil)
 
 var (
 	catalogProjectFilterPattern = regexp.MustCompile(`^[a-z0-9-]+(\|[a-z0-9-]+)*$`)
+	catalogDatasetIDPattern     = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 	// catalogEntryTypes maps each kind to its Knowledge Catalog type predicate.
 	catalogEntryTypes = []struct {
 		kind      catalog.EntryKind
@@ -132,7 +134,7 @@ func (s *BigQueryDatasource) SearchCatalog(ctx context.Context, req catalog.Sear
 	}
 
 	hits, incomplete, err := s.searchCatalogScopes(searchCtx, service, "projects/"+project+"/locations/global",
-		catalogSearchQuery(query, req.Kinds), scopes, limit, keep)
+		catalogSearchQuery(query, req.Kinds, schema), scopes, limit, keep)
 	if err != nil {
 		return nil, err
 	}
@@ -145,24 +147,37 @@ func (s *BigQueryDatasource) SearchCatalog(ctx context.Context, req catalog.Sear
 	}
 	enrichmentCtx, cancel := context.WithTimeout(ctx, enrichmentTimeout)
 	defer cancel()
-	s.enrichCatalogResults(enrichmentCtx, hits)
+	s.enrichCatalogResults(enrichmentCtx, project, hits)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	for _, hit := range hits {
+		if len(req.Kinds) > 0 && !slices.Contains(req.Kinds, hit.entry.Kind) {
+			// BigQuery metadata showed that a table entry is a view. Another
+			// match might have taken its place.
+			response.Incomplete = true
+			continue
+		}
 		response.Results = append(response.Results, hit.entry)
 	}
 	return response, nil
 }
 
-func catalogSearchQuery(query string, kinds []catalog.EntryKind) string {
+func catalogSearchQuery(query string, kinds []catalog.EntryKind, schema string) string {
 	predicates := make([]string, 0, len(catalogEntryTypes))
 	for _, entryType := range catalogEntryTypes {
 		if len(kinds) == 0 || slices.Contains(kinds, entryType.kind) {
 			predicates = append(predicates, entryType.predicate)
 		}
 	}
-	return query + " system=bigquery (" + strings.Join(predicates, " OR ") + ")"
+	query += " system=bigquery (" + strings.Join(predicates, " OR ") + ")"
+	if catalogDatasetIDPattern.MatchString(schema) {
+		// parent matches the tables and views in the dataset, and name the
+		// dataset itself, whose parent is the project. Both match substrings,
+		// so the caller still checks the exact dataset.
+		query += " (parent:" + schema + " OR (type=dataset name:" + schema + "))"
+	}
+	return query
 }
 
 // catalogSearchScopes returns the searches that cover the projects the data
@@ -217,7 +232,10 @@ func (s *BigQueryDatasource) catalogSearchScopes(ctx context.Context, config *ba
 
 	// Too many projects to search one by one. Search the organization, and
 	// each project that only has allowed datasets, as an administrator is
-	// likely to have added those from another organization.
+	// likely to have added those from another organization. Accessible
+	// projects in other organizations aren't searched, and nothing says which
+	// those are, so the results may be missing matches.
+	incomplete = true
 	organization := catalogSearchScope{}
 	// Dataplex projectid predicates match substrings. This narrows the search
 	// while the allowlist enforces exact project and dataset IDs.
@@ -231,7 +249,6 @@ func (s *BigQueryDatasource) catalogSearchScopes(ctx context.Context, config *ba
 			continue
 		}
 		if len(scopes) == maxCatalogProjectScopes {
-			incomplete = true
 			break
 		}
 		scopes = append(scopes, catalogSearchScope{name: "projects/" + id})
@@ -344,6 +361,14 @@ func (s *BigQueryDatasource) searchCatalogScopes(ctx context.Context, service *d
 			break
 		}
 	}
+	// With more scopes than limit, the later scopes' hits don't fit, and a
+	// narrower scope could find them.
+	for _, search := range searches {
+		if len(search.hits) > 0 && !seen[search.hits[0].entry.Name] {
+			incomplete = true
+			break
+		}
+	}
 	// Searches still running when the page budget ran out only matter when
 	// they leave the results short.
 	incomplete = incomplete || (outOfBudget && len(hits) < limit)
@@ -444,7 +469,11 @@ func catalogErrorDetails(googleErr *googleapi.Error, service string) (catalog.Er
 	}
 }
 
-func (s *BigQueryDatasource) enrichCatalogResults(ctx context.Context, hits []catalogHit) {
+// enrichCatalogResults reads BigQuery metadata for the hits with the client
+// of the search project. A client can read metadata in any project, and one
+// client keeps results that name many projects from each caching another.
+func (s *BigQueryDatasource) enrichCatalogResults(ctx context.Context, project string, hits []catalogHit) {
+	client, clientErr := s.getApi(ctx, project, "")
 	datasetDescriptions := make(map[string]string)
 	for _, hit := range hits {
 		if hit.entry.Kind == catalog.KindSchema && hit.entry.Description != "" {
@@ -464,9 +493,11 @@ func (s *BigQueryDatasource) enrichCatalogResults(ctx context.Context, hits []ca
 		}
 		schemasFetched++
 		hit.entry.ColumnsStatus = catalog.ColumnsUnavailable
-		metadata, err := s.TableSchema(ctx, TableSchemaArgs{
-			Project: hit.project, Dataset: hit.dataset, Table: hit.table, Location: hit.location,
-		})
+		var metadata *types.TableMetadataResponse
+		err := clientErr
+		if err == nil {
+			metadata, err = client.GetTableSchemaInProject(ctx, hit.project, hit.dataset, hit.table)
+		}
 		if err != nil {
 			if ctx.Err() == nil {
 				s.logger.FromContext(ctx).Warn("Failed to fetch catalog result schema", "table", hit.entry.Name, "error", err)
@@ -488,8 +519,8 @@ func (s *BigQueryDatasource) enrichCatalogResults(ctx context.Context, hits []ca
 		}
 
 		datasetName := hit.project + "." + hit.dataset
-		if _, found := datasetDescriptions[datasetName]; !found && ctx.Err() == nil {
-			datasetDescriptions[datasetName] = s.catalogDatasetDescription(ctx, *hit)
+		if _, found := datasetDescriptions[datasetName]; !found && clientErr == nil && ctx.Err() == nil {
+			datasetDescriptions[datasetName] = s.catalogDatasetDescription(ctx, client, *hit)
 		}
 	}
 
@@ -527,13 +558,8 @@ func catalogColumns(schema types.TableSchema) []catalog.Column {
 	return columns
 }
 
-func (s *BigQueryDatasource) catalogDatasetDescription(ctx context.Context, hit catalogHit) string {
-	client, err := s.getApi(ctx, hit.project, hit.location)
-	if err != nil {
-		s.logger.FromContext(ctx).Warn("Failed to create BigQuery client for catalog dataset metadata", "error", err)
-		return ""
-	}
-	metadata, err := client.Client.Dataset(hit.dataset).MetadataWithOptions(ctx, bq.WithDatasetView(bq.DatasetMetadataView))
+func (s *BigQueryDatasource) catalogDatasetDescription(ctx context.Context, client *api.API, hit catalogHit) string {
+	metadata, err := client.Client.DatasetInProject(hit.project, hit.dataset).MetadataWithOptions(ctx, bq.WithDatasetView(bq.DatasetMetadataView))
 	if err != nil {
 		// Access to a table can be granted independently of access to its dataset.
 		s.logger.FromContext(ctx).Debug("Catalog dataset metadata unavailable", "project", hit.project, "dataset", hit.dataset, "error", err)

@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -223,11 +224,74 @@ func TestSearchCatalogKinds(t *testing.T) {
 	}
 }
 
+func TestSearchCatalogDropsResultsWhoseMetadataChangesTheirKind(t *testing.T) {
+	ctx := mockCatalogHTTP(t, func(rw http.ResponseWriter, req *http.Request) {
+		switch req.URL.Host {
+		case "dataplex.googleapis.com":
+			assert.Equal(t, "churn system=bigquery (type=table)", req.URL.Query().Get("query"))
+			writeCatalogTestPage(t, rw, "",
+				catalogTestEntry("catalog-project", "analytics", "churn_view"),
+				catalogTestEntry("catalog-project", "analytics", "churn_scores"),
+			)
+		case "bigquery.googleapis.com":
+			if strings.HasSuffix(req.URL.Path, "/tables/churn_view") {
+				_, _ = fmt.Fprint(rw, `{"type":"VIEW"}`)
+				return
+			}
+			writeCatalogTestMetadata(rw, req)
+		default:
+			t.Fatalf("unexpected request to %s", req.URL.Host)
+		}
+	})
+
+	res := callCatalogResource(t, ctx, catalogTestSettings(""), http.MethodPost, `{"query":"churn","kinds":["table"]}`)
+
+	require.Equal(t, http.StatusOK, res.Status, string(res.Body))
+	result := decodeCatalogResponse(t, res)
+	assert.Equal(t, []string{"catalog-project.analytics.churn_scores"}, catalogEntryNames(result))
+	// The dropped view took the place of a table that might have matched.
+	assert.True(t, result.Incomplete)
+}
+
+func TestSearchCatalogReadsMetadataInEveryProjectWithOneClient(t *testing.T) {
+	ctx := mockCatalogHTTP(t, withCatalogTestMetadata(func(rw http.ResponseWriter, req *http.Request) {
+		require.Equal(t, "dataplex.googleapis.com", req.URL.Host)
+		first := catalogTestEntry("first-project", "analytics", "churn")
+		second := catalogTestEntry("second-project", "analytics", "churn")
+		second.DataplexEntry.EntrySource.Location = "EU"
+		writeCatalogTestPage(t, rw, "", first, second)
+	}))
+	settings := catalogTestSettings(`"restrictToAccessibleDatasets": false,`)
+	instance := newCatalogTestDatasource(t, ctx, settings)
+	ds := instance.Completable.(*BigQueryDatasource)
+	clients := func() int {
+		count := 0
+		ds.apiClients.Range(func(_, _ any) bool {
+			count++
+			return true
+		})
+		return count
+	}
+	before := clients()
+
+	res := requestCatalog(t, ctx, instance, settings, http.MethodPost, `{"query":"churn"}`)
+
+	require.Equal(t, http.StatusOK, res.Status, string(res.Body))
+	result := decodeCatalogResponse(t, res)
+	require.Len(t, result.Results, 2)
+	for _, entry := range result.Results {
+		assert.Equal(t, catalog.ColumnsAvailable, entry.ColumnsStatus, entry.Name)
+		assert.Equal(t, "Dataset description", entry.ParentDescription, entry.Name)
+	}
+	assert.LessOrEqual(t, clients()-before, 1, "metadata reads share the search project's client")
+}
+
 func TestSearchCatalogScope(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		settings   string
 		scope      string
+		wantQuery  string
 		wantScopes []string
 		wantNames  []string
 	}{
@@ -240,8 +304,21 @@ func TestSearchCatalogScope(t *testing.T) {
 		{
 			name:       "a dataset of an allowed project",
 			scope:      `{"catalog":"catalog-project","schema":"sales"}`,
+			wantQuery:  "orders system=bigquery (type=dataset OR type=table OR type=view) (parent:sales OR (type=dataset name:sales))",
 			wantScopes: []string{"projects/catalog-project"},
 			wantNames:  []string{"catalog-project.sales", "catalog-project.sales.orders"},
+		},
+		{
+			name:       "a dataset in every allowed project",
+			scope:      `{"schema":"sales"}`,
+			wantQuery:  "orders system=bigquery (type=dataset OR type=table OR type=view) (parent:sales OR (type=dataset name:sales))",
+			wantScopes: []string{"projects/catalog-project"},
+			wantNames:  []string{"catalog-project.sales", "catalog-project.sales.orders"},
+		},
+		{
+			name:       "a schema that isn't a dataset ID",
+			scope:      `{"schema":"sales) OR (type=table"}`,
+			wantScopes: []string{"projects/catalog-project"},
 		},
 		{
 			name:  "a project the data source can't access",
@@ -256,9 +333,13 @@ func TestSearchCatalogScope(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.wantQuery == "" {
+				tc.wantQuery = "orders system=bigquery (type=dataset OR type=table OR type=view)"
+			}
 			var scopes []string
 			ctx := mockCatalogHTTP(t, withCatalogTestMetadata(func(rw http.ResponseWriter, req *http.Request) {
 				require.Equal(t, "dataplex.googleapis.com", req.URL.Host)
+				assert.Equal(t, tc.wantQuery, req.URL.Query().Get("query"))
 				scopes = append(scopes, req.URL.Query().Get("scope"))
 				writeCatalogTestPage(t, rw, "",
 					catalogTestEntry("catalog-project", "sales", ""),
@@ -387,7 +468,44 @@ func TestSearchCatalogBeyondTheProjectScopeLimit(t *testing.T) {
 	// Too many projects to search one by one: the organization search covers
 	// the accessible projects, and each allowed dataset's project gets its own.
 	assert.ElementsMatch(t, []string{"", "projects/other-org-project"}, scopes)
-	assert.Equal(t, []string{"project-03.analytics", "other-org-project.shared"}, catalogEntryNames(decodeCatalogResponse(t, res)))
+	result := decodeCatalogResponse(t, res)
+	assert.Equal(t, []string{"project-03.analytics", "other-org-project.shared"}, catalogEntryNames(result))
+	// The organization search can't reach accessible projects in other
+	// organizations, and nothing says which those are.
+	assert.True(t, result.Incomplete)
+}
+
+func TestSearchCatalogMarksResultsIncompleteWhenAProjectWithHitsIsLeftOut(t *testing.T) {
+	accessible := []string{"catalog-project", "p-a", "p-b", "p-c", "p-d", "p-e", "p-f"}
+	client := &http.Client{Transport: catalogTestRoundTripper(withCatalogTestMetadata(func(rw http.ResponseWriter, req *http.Request) {
+		switch req.URL.Host {
+		case "cloudresourcemanager.googleapis.com":
+			projects := make([]map[string]string, len(accessible))
+			for i, id := range accessible {
+				projects[i] = map[string]string{"projectId": id}
+			}
+			require.NoError(t, json.NewEncoder(rw).Encode(map[string]any{"projects": projects}))
+		case "dataplex.googleapis.com":
+			project := strings.TrimPrefix(req.URL.Query().Get("scope"), "projects/")
+			writeCatalogTestPage(t, rw, "", catalogTestEntry(project, "analytics", ""))
+		default:
+			t.Fatalf("unexpected request to %s", req.URL.Host)
+		}
+	}))}
+	settings := catalogTestSettings("")
+	settings.JSONData = []byte(`{"authenticationType":"gce","defaultProject":"catalog-project","restrictToAccessibleDatasets":true}`)
+	instance := newCatalogTestDatasource(t, t.Context(), settings)
+	setCatalogTestServices(t, instance, settings, client)
+
+	res := requestCatalog(t, t.Context(), instance, settings, http.MethodPost, `{"query":"churn"}`)
+
+	require.Equal(t, http.StatusOK, res.Status, string(res.Body))
+	result := decodeCatalogResponse(t, res)
+	assert.Equal(t, []string{
+		"catalog-project.analytics", "p-a.analytics", "p-b.analytics", "p-c.analytics", "p-d.analytics",
+	}, catalogEntryNames(result))
+	// p-e and p-f had hits that didn't fit, so a narrower scope could find them.
+	assert.True(t, result.Incomplete)
 }
 
 func TestSearchCatalogKeepsResultsWhenOneProjectFails(t *testing.T) {
