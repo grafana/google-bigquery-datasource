@@ -27,8 +27,8 @@ describe('Interpolating variables', () => {
 
   describe('and variable contains single quote', () => {
     it('should return a quoted value', () => {
-      expect(interpolateVariable("a'bc", { multi: true } as unknown as TypedVariableModel)).toEqual("'a''bc'");
-      expect(interpolateVariable("a'b'c", { multi: true } as unknown as TypedVariableModel)).toEqual("'a''b''c'");
+      expect(interpolateVariable("a'bc", { multi: true } as unknown as TypedVariableModel)).toEqual("'a\\'bc'");
+      expect(interpolateVariable("a'b'c", { multi: true } as unknown as TypedVariableModel)).toEqual("'a\\'b\\'c'");
     });
   });
 
