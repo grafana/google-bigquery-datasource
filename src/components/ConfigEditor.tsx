@@ -9,13 +9,12 @@ import {
 import { AuthConfig, GoogleAuthType } from '@grafana/google-sdk';
 import { ConfigSection, DataSourceDescription } from '@grafana/plugin-ui';
 import { config } from '@grafana/runtime';
-import { Combobox, Field, Input, SecureSocksProxySettings, Switch } from '@grafana/ui';
+import { Combobox, Divider, Field, Input, SecureSocksProxySettings, Switch } from '@grafana/ui';
 
 import { PROCESSING_LOCATIONS } from '../constants';
 import { BigQueryOptions, BigQuerySecureJsonData, bigQueryAuthTypes } from '../types';
 
 import { ConfigurationHelp } from './/ConfigurationHelp';
-import { Divider } from './Divider';
 
 export type BigQueryConfigEditorProps = DataSourcePluginOptionsEditorProps<BigQueryOptions, BigQuerySecureJsonData>;
 
