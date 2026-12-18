@@ -83,7 +83,13 @@ func (a *API) ListColumns(ctx context.Context, dataset string, table string, isO
 }
 
 func (a *API) GetTableSchema(ctx context.Context, dataset, table string) (*types.TableMetadataResponse, error) {
-	tableMeta, err := a.Client.Dataset(dataset).Table(table).Metadata(ctx)
+	return a.GetTableSchemaInProject(ctx, a.Client.Project(), dataset, table)
+}
+
+// GetTableSchemaInProject reads the metadata of a table in any project. The
+// client's own project only matters for jobs.
+func (a *API) GetTableSchemaInProject(ctx context.Context, project, dataset, table string) (*types.TableMetadataResponse, error) {
+	tableMeta, err := a.Client.DatasetInProject(project, dataset).Table(table).Metadata(ctx)
 	if err != nil {
 		return nil, errors.WithMessage(err, fmt.Sprintf("Failed to retrieve %s table metadata", table))
 	}
@@ -94,6 +100,8 @@ func (a *API) GetTableSchema(ctx context.Context, dataset, table string) (*types
 	if err := json.Unmarshal(response, result); err != nil {
 		return nil, errors.WithMessage(err, fmt.Sprintf("Failed to parse %s table metadata", table))
 	}
+	result.Type = tableMeta.Type
+	result.Description = tableMeta.Description
 
 	return result, nil
 }

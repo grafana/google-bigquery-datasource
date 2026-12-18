@@ -18,8 +18,10 @@ import (
 	"github.com/grafana/grafana-plugin-sdk-go/data"
 	"github.com/grafana/grafana-plugin-sdk-go/data/sqlutil"
 	"github.com/grafana/sqlds/v5"
+	"github.com/grafana/sqlds/v5/catalog"
 	"github.com/pkg/errors"
 	"google.golang.org/api/cloudresourcemanager/v3"
+	"google.golang.org/api/dataplex/v1"
 	"google.golang.org/api/option"
 
 	"github.com/grafana/google-bigquery-datasource/pkg/bigquery/api"
@@ -66,6 +68,8 @@ type BigQueryDatasource struct {
 	bqFactory                 bqServiceFactory
 	resourceManagerServicesMu sync.RWMutex
 	resourceManagerServices   map[string]*cloudresourcemanager.Service
+	catalogServiceMu          sync.Mutex
+	catalogService            *dataplex.Service
 	logger                    log.Logger
 }
 
@@ -89,7 +93,9 @@ func NewDatasource(ctx context.Context, settings backend.DataSourceInstanceSetti
 	ds.Completable = s
 	ds.EnableMultipleConnections = true
 	ds.Interpolator = interpolateMacros
-	ds.CustomRoutes = newResourceHandler(s).Routes()
+	routes := newResourceHandler(s).Routes()
+	routes[catalog.Route] = catalog.Handler(s)
+	ds.CustomRoutes = routes
 	ds.PostCheckHealth = s.checkHealthProjects
 
 	instance, err := ds.NewDatasource(ctx, settings)
