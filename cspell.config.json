@@ -6,7 +6,8 @@
     "package.json",
     "package-lock.json",
     "provisioning/**",
-    "jest.config.js"
+    "jest.config.js",
+    "pkg/bigquery/testdata/macros.md"
   ],
   "words": [
     "golangci",
@@ -84,6 +85,7 @@
     "subresource",
     "substr",
     "tempvar",
+    "testdata",
     "testid",
     "timegroup",
     "Timeseries",
