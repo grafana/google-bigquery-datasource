@@ -106,9 +106,9 @@ FROM `project_id.dataset_name.lookup_table`
 ORDER BY display_name
 ```
 
-The `text` column appears in the drop-down, and `value` is used in queries. `text` must be a string. `value` must be a string or a number.[^value-type] You can cast within the query, for example `CAST(display_name AS STRING) AS text`.
+The `text` column appears in the drop-down, and `value` is used in queries. `text` must be a string. `value` must be a string or a number.\* You can cast within the query, for example `CAST(display_name AS STRING) AS text`.
 
-[^value-type]: Grafana versions earlier than 12.4 require `value` to be a string.
+\* Grafana versions earlier than 12.4 require `value` to be a string.
 
 ### List values filtered by time range
 
