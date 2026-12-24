@@ -100,13 +100,15 @@ Return two columns to use different values for the display name and the actual v
 
 ```sql
 SELECT
-  display_name AS __text,
-  id AS __value
+  display_name AS text,
+  id AS value
 FROM `project_id.dataset_name.lookup_table`
 ORDER BY display_name
 ```
 
-The `__text` column appears in the drop-down, and `__value` is used in queries.
+The `text` column appears in the drop-down, and `value` is used in queries. `text` must be a string. `value` must be a string or a number.\* You can cast within the query, for example `CAST(display_name AS STRING) AS text`.
+
+\*Grafana versions earlier than 12.4 require `value` to be a string.
 
 ### List values filtered by time range
 
