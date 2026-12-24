@@ -92,11 +92,12 @@ export function updateTableSuffix(q: string, options: DataQueryRequest<BigQueryQ
 
 // query utils
 export function quoteLiteral(value: any) {
-  return "'" + String(value).replace(/'/g, "''") + "'";
+  return "'" + escapeLiteral(value) + "'";
 }
 
+// BigQuery GoogleSQL string literals escape quotes and backslashes with a backslash ('' is not an escape)
 export function escapeLiteral(value: any) {
-  return String(value).replace(/'/g, "''");
+  return String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
 export function quoteFiledName(value: string) {
