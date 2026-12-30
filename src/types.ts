@@ -99,6 +99,8 @@ export interface BigQueryQueryNG extends DataQuery {
   format: QueryFormat;
   rawQuery?: boolean;
   rawSql: string;
+  /** Set by the variable editor (mirrors rawSql) so Grafana can persist the variable definition. */
+  query?: string;
   location?: string;
   enableStorageAPI?: boolean;
 

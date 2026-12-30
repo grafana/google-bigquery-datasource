@@ -10,5 +10,17 @@ import { QueryEditor } from './QueryEditor';
 type Props = ComponentProps<CustomVariableSupport<BigQueryDatasource, BigQueryQueryNG>['editor']>;
 
 export function VariableEditor(props: Props) {
-  return <QueryEditor {...props} query={{ ...props.query, refId: 'tempvar' }} showRunButton={false} />;
+  const { onChange } = props;
+  // Grafana (QueryVariableEditor.getQueryDef) builds the variable `definition` from `query.query` when it is a string;
+  // without it the saved definition is empty.
+  const onQueryChange = (query: BigQueryQueryNG) => onChange({ ...query, query: query.rawSql ?? '' });
+
+  return (
+    <QueryEditor
+      {...props}
+      onChange={onQueryChange}
+      query={{ ...props.query, refId: 'tempvar' }}
+      showRunButton={false}
+    />
+  );
 }
