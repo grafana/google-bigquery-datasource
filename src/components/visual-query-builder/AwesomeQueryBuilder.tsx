@@ -53,12 +53,14 @@ export const widgets: Widgets = {
   number: {
     ...BasicConfig.widgets.number,
     factory: function NumberInput(props: NumberWidgetProps) {
+      const value = Array.isArray(props?.value) ? props.value[0] : props?.value;
       return (
         <Input
-          value={Array.isArray(props?.value) ? (props.value[0] ?? '') : (props?.value ?? '')}
+          // An empty or partly typed number such as "-" is NaN. Showing NaN would discard what was typed.
+          value={Number.isNaN(value) ? '' : (value ?? '')}
           placeholder={props?.placeholder}
           type="number"
-          onChange={(e) => props?.setValue(Number.parseInt(e.currentTarget.value, 10))}
+          onChange={(e) => props?.setValue(Number.parseFloat(e.currentTarget.value))}
         />
       );
     },
