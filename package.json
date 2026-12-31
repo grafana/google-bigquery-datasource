@@ -70,7 +70,7 @@
     "eslint-plugin-react-hooks": "7.1.1",
     "eslint-webpack-plugin": "6.0.0",
     "fork-ts-checker-webpack-plugin": "9.1.0",
-    "glob": "14.0.4",
+    "glob": "15.0.14",
     "identity-obj-proxy": "3.0.0",
     "imports-loader": "5.0.0",
     "jest": "30.5.2",
@@ -93,7 +93,7 @@
   },
   "overrides": {
     "@jest/reporters": {
-      "glob": "14.0.4"
+      "glob": "15.0.14"
     },
     "@trivago/prettier-plugin-sort-imports": {
       "minimatch": "11.0.5"
@@ -102,13 +102,13 @@
       "minimatch": "11.0.5"
     },
     "jest-config": {
-      "glob": "14.0.4"
+      "glob": "15.0.14"
     },
     "jest-runtime": {
-      "glob": "14.0.4"
+      "glob": "15.0.14"
     },
     "test-exclude": {
-      "glob": "14.0.4",
+      "glob": "15.0.14",
       "minimatch": "11.0.5"
     }
   },
